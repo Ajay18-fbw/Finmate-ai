@@ -3,9 +3,9 @@
 # 💰 FinMate AI
 ### India's AI-Powered Personal Finance Advisor
 
-[![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green.svg)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org)
+[![React](https://img.shields.io/badge/React-19-61dafb.svg)](https://reactjs.org)
 [![Groq](https://img.shields.io/badge/AI-LLaMA%203.3%2070B-orange.svg)](https://groq.com)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Active%20Development-brightgreen.svg)]()
@@ -156,7 +156,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 | Feature | ChatGPT / Gemini | FinMate AI |
 |---|---|---|
 | Financial Memory | ❌ Resets every session | ✅ Permanent profile |
-| Live Stock Data | ❌ Knowledge cutoff | ✅ Real-time via yfinance |
+| Live Stock Data | ❌ Knowledge cutoff | ✅ Market data via yfinance |
 | Indian Tax Laws | Generic | ✅ 80C, 80D, HRA specific |
 | Indian Markets | Generic | ✅ NSE, BSE, Nifty, Sensex |
 | Language | Translated Hindi | ✅ Native Hinglish |
@@ -172,12 +172,16 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 
 | Module | Description | Status |
 |---|---|---|
-| 🤖 AI Financial Chat | Hindi/Hinglish advice based on your salary & goals | ✅ Live |
-| 📊 Stock Analysis | Any stock → AI Buy/Hold/Sell report with live data | ✅ Live |
-| 💰 Finance Dashboard | Income, expenses, net worth, goal tracker | 🔨 Building |
-| 🧾 Tax Planning | 80C, 80D calculator — legal tax reduction | 🔨 Building |
-| 📈 MF Guide | Fund recommendations + SIP calculator | 🔨 Building |
-| 🎓 FinMate Learn | 5-min lessons — SIP, stocks, tax basics | 📋 Planned |
+| 🤖 AI Financial Chat | Hindi/Hinglish advice that uses your saved income, expenses, goals and risk profile. History is kept and can be cleared | ✅ Live |
+| 🧭 Setup wizard | First login asks for monthly income, expenses, risk appetite, trading style and a first goal | ✅ Live |
+| 🎯 Goals | Add, edit and track goals; shows progress and the monthly saving each needs | ✅ Live |
+| 📊 Stock Analysis | Stocks, indices, crypto, forex, commodities → technical indicators + AI Buy/Hold/Sell report, with market open/closed status | ✅ Live |
+| 🔍 Screener · ⚖️ Compare · 📰 News | Filter by RSI/P/E/trend, compare two assets, market news | ✅ Live |
+| ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices | ✅ Live |
+| 🧾 Tax Calculator | Old vs new regime for salaried individuals, tax year 2026-27 rules (standard deduction, 87A rebate with marginal relief, surcharge, cess) | ✅ Live |
+| 📈 SIP Planner | SIP returns and "how much per month for my target" | ✅ Live |
+| 🔑 Accounts | Email + password sign-up, JWT sessions, change password | ✅ Live (password reset by email: planned) |
+| 📊 Portfolio, mutual fund data, health score | | 📋 Planned |
 
 ---
 
@@ -186,55 +190,46 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 ### Backend
 | Technology | Purpose |
 |---|---|
-| Python 3.11+ | Core language |
-| FastAPI | REST API — fast, async, auto-documented |
-| Groq API (LLaMA 3.3 70B) | AI financial advice + stock reports |
-| yfinance | Real-time stock market data |
-| Pandas | Technical indicator calculations (RSI, MACD, MA) |
-| PostgreSQL | Database |
-| Redis | Caching for stock data |
+| Python 3.12+ | Core language |
+| FastAPI | REST API with request validation and auto-generated docs at `/docs` |
+| Groq API (LLaMA 3.3 70B) | AI chat, stock reports and comparisons |
+| yfinance + Pandas | Market data and indicators (RSI, MACD, moving averages, Bollinger Bands). Prices can be delayed |
+| feedparser | Market news from RSS feeds |
+| SQLite (local) / PostgreSQL (production) | Users, profiles, goals, watchlist, chat history |
+| python-jose + bcrypt | JWT sessions and password hashing |
 
 ### Frontend
 | Technology | Purpose |
 |---|---|
-| React 18 + Vite | UI framework + fast dev server |
-| TailwindCSS | Utility-first styling |
-| Axios | API communication |
-| Recharts | Stock price charts |
+| React 19 + Vite | UI and dev server |
+| Inline styles | Light and dark themes (no CSS framework) |
+| Axios | API calls |
 
 ---
 
 ## 📁 Project Structure
 
 ```
-finmate-ai/
-│
-├── backend/
-│   ├── chat.py                  # AI Financial Advisor (Terminal)
-│   ├── main.py                  # FastAPI entry point
-│   ├── stock_data.py            # Live data + technical analysis
-│   ├── ai_report.py             # AI stock report generation
-│   ├── routers/
-│   │   ├── chat.py              # Chat API endpoints
-│   │   ├── stocks.py            # Stock analysis endpoints
-│   │   ├── tax.py               # Tax planning endpoints
-│   │   └── mf.py                # Mutual fund endpoints
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx              # Main dashboard
-│   │   ├── components/
-│   │   │   ├── Chat/            # AI chat interface
-│   │   │   ├── StockSearch/     # Stock analysis UI
-│   │   │   ├── Dashboard/       # Finance dashboard
-│   │   │   └── TaxPlanner/      # Tax planning UI
-│   │   └── pages/
-│   ├── vite.config.js
-│   └── package.json
-│
-├── .env.example
-└── README.md
+Finmate-ai/
+├── main.py              # FastAPI app: all API routes
+├── auth.py              # Database setup, users, JWT, saved profiles
+├── stock_data.py        # Market data + technical indicators (yfinance)
+├── ai_report.py         # AI stock report prompts (Groq)
+├── symbols.py           # Name → ticker lookup ("reliance" → RELIANCE.NS)
+├── verdict.py           # Reads the BUY/HOLD/SELL line from AI reports
+├── market_utils.py      # Market open/closed status
+├── tax_calculator.py    # Old vs new regime, rules per tax year
+├── sip_calculator.py    # SIP and goal calculations
+├── tests/               # Unit tests + offline API tests
+├── requirements.txt     # Pinned backend dependencies
+├── requirements-dev.txt # + test client
+├── render.yaml, Procfile# Backend deployment (Render)
+├── .env.example         # Backend settings template
+└── frontend/
+    ├── src/App.jsx      # The whole UI (pages, components, state)
+    ├── src/main.jsx     # React entry point
+    ├── vercel.json      # Frontend deployment (Vercel)
+    └── .env.example     # VITE_API_URL template
 ```
 
 ---
@@ -242,28 +237,35 @@ finmate-ai/
 ## ⚡ Installation
 
 ### Prerequisites
-- Python 3.11+
-- Node.js 16+
+- Python 3.12+
+- Node.js 20+
 - Git
 
 ### Backend Setup
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/finmate-ai.git
-cd finmate-ai
+git clone https://github.com/Ajay18-fbw/Finmate-ai.git
+cd Finmate-ai
 
-# Create virtual environment
 python -m venv venv
+venv\Scripts\activate          # Windows
+source venv/bin/activate       # Mac/Linux
 
-# Activate (Windows)
-venv\Scripts\activate
-
-# Activate (Mac/Linux)
-source venv/bin/activate
-
-# Install dependencies
 pip install -r requirements.txt
+```
+
+Copy `.env.example` to `.env` and fill it in:
+
+```env
+GROQ_API_KEY=your_groq_api_key_here      # free at https://console.groq.com
+JWT_SECRET=a_long_random_string          # required; the server will not start without it
+DATABASE_URL=                            # leave empty for local SQLite; Postgres URL in production
+```
+
+Generate a `JWT_SECRET` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+```bash
+uvicorn main:app --reload      # API at http://localhost:8000, docs at /docs
 ```
 
 ### Frontend Setup
@@ -271,90 +273,66 @@ pip install -r requirements.txt
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev                    # http://localhost:5173
 ```
 
-### Environment Variables
+For a deployed backend, set `VITE_API_URL` (see `frontend/.env.example`).
 
-Create `.env` file in backend folder:
+### Tests
 
-```env
-GROQ_API_KEY=your_groq_api_key_here
+```bash
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -t .
 ```
 
-Get your **free** Groq API key at: https://console.groq.com
+The API tests run offline: market data and the AI are replaced with fakes.
+
+### Deployment
+
+- **Backend (Render):** `render.yaml` is included. Set `GROQ_API_KEY`, `JWT_SECRET`, `DATABASE_URL` (Postgres — Render's disk is wiped on redeploy, so SQLite loses users) and `PYTHON_VERSION=3.13`.
+- **Frontend (Vercel):** root directory `frontend`, and set `VITE_API_URL` to the backend URL.
 
 ---
 
 ## 💻 Usage
 
-### AI Financial Chat
+Sign up in the web app, finish the setup wizard, then ask the AI chat things like *"Meri salary 45,000 hai, SIP mein kitna daalun?"* — it answers with your saved numbers and goals.
+
+The API can also be used directly:
 
 ```bash
-python chat.py
-```
-
-```
-=============================================
-   FinMate AI — Your Personal Finance Dost!
-=============================================
-
-Tumhara naam kya hai? -> Ajay
-Monthly salary kitni hai? Rs. -> 45000
-Monthly expenses kitne hain? Rs. -> 30000
-Monthly savings: Rs.15000 (33.3%)
-
-Ajay: SIP mein kitna invest karun?
-
-FinMate: Teri savings Rs.15,000/month ke hisaab se:
-
-  Step 1 — Emergency Fund (Rs.5,000/month)
-           Target: Rs.1,80,000 (6 months cover)
-
-  Step 2 — SIP (Rs.7,000/month)
-           Rs.3,000 → Nifty 50 Index Fund
-           Rs.2,000 → Mirae Asset Large Cap
-           Rs.2,000 → Parag Parikh Flexi Cap
-
-  Step 3 — Tax Saving (Rs.3,000/month)
-           Rs.1,500 → PPF (7.1% guaranteed)
-           Rs.1,500 → ELSS (80C benefit)
-
-  5 saal baad: Rs.6.2 Lakh+ expected
-
-  Next Step: Aaj Groww pe account kholo,
-             Rs.500 SIP se start karo!
-```
-
-### Stock Analysis
-
-```bash
-# Start API server
-uvicorn main:app --reload
-
-# Analyze stocks
 curl http://localhost:8000/analyze/RELIANCE.NS
-curl http://localhost:8000/analyze/AAPL
-curl http://localhost:8000/analyze/TCS.NS
+curl "http://localhost:8000/compare?sym1=TCS.NS&sym2=INFY.NS"
+curl -X POST http://localhost:8000/tax -H "Content-Type: application/json" -d '{"annual_salary": 1500000}'
 ```
+
+| Area | Endpoints |
+|---|---|
+| Account | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/update-profile`, `POST /auth/change-password` |
+| Chat | `POST /chat`, `GET /chat/history`, `DELETE /chat/history` |
+| Goals | `GET /goals`, `POST /goals`, `PUT /goals/{id}`, `DELETE /goals/{id}` |
+| Watchlist | `GET /watchlist`, `PUT /watchlist`, `POST /watchlist/prices` |
+| Markets | `GET /analyze/{symbol}`, `GET /search/{text}`, `GET /compare`, `GET /screener`, `GET /ticker`, `GET /news/{symbol}` |
+| Calculators | `POST /tax`, `POST /sip` |
+
+Full interactive docs: `http://localhost:8000/docs`.
 
 ---
 
 ## 🗺 Roadmap
 
 - [x] AI Financial Chat with Hindi/Hinglish support
-- [x] Persistent user financial profile (memory)
-- [x] Stock Analysis with live data (yfinance)
-- [x] Technical indicators (RSI, MACD, Bollinger Bands)
-- [x] AI-generated Buy/Hold/Sell reports
-- [x] FastAPI backend
-- [x] React frontend dashboard
-- [ ] Tax Planning calculator (80C, 80D)
-- [ ] Mutual Fund recommendation engine
-- [ ] User authentication (JWT)
-- [ ] Finance Dashboard with charts
-- [ ] Mobile App (React Native)
-- [ ] Fine-tune LLaMA on Indian financial data
+- [x] Saved financial profile, goals and chat history (memory)
+- [x] Stock analysis with live data and technical indicators
+- [x] AI Buy/Hold/Sell reports, screener, compare, news
+- [x] Tax calculator (old vs new regime, current rules) and SIP planner
+- [x] User accounts (JWT) with a watchlist synced across devices
+- [x] Automated tests
+- [ ] Password reset by email
+- [ ] Caching, rate limiting and faster AI responses
+- [ ] Portfolio tracker and real mutual fund data
+- [ ] Financial health score and finance dashboard
+- [ ] Mobile app
 
 ---
 
@@ -366,7 +344,7 @@ curl http://localhost:8000/analyze/TCS.NS
 - Balancing response quality vs speed with different models
 
 **Backend**
-- Building async REST APIs with FastAPI
+- Building REST APIs with FastAPI
 - Fetching and processing real-time financial data
 - Custom technical indicator calculations with Pandas
 

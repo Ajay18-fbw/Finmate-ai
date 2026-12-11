@@ -1,10 +1,5 @@
-from groq import Groq
-from dotenv import load_dotenv
+from ai_client import require_client
 from verdict import VERDICT_LINE_INSTRUCTION
-import os
-
-load_dotenv()
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 
 # ─── Trading Style Prompts ────────────────────────────────────────
@@ -266,7 +261,7 @@ Max 350 words.
     options = "BULLISH, NEUTRAL, BEARISH" if asset_type == "index" else "BUY, HOLD, SELL, AVOID"
     prompt += "\n" + VERDICT_LINE_INSTRUCTION.format(options=options)
 
-    response = client.chat.completions.create(
+    response = require_client().chat.completions.create(   # AINotConfigured without a key
         model      = "llama-3.3-70b-versatile",
         messages   = [{"role": "user", "content": prompt}],
         max_tokens = 1200,

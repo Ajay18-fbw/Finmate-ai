@@ -6,9 +6,24 @@ from typing import Optional
 from jose import JWTError, jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-import os, json, bcrypt as _bcrypt, hashlib, base64
+from dotenv import load_dotenv
+import os, json, logging, bcrypt as _bcrypt, hashlib, base64
 
-SECRET_KEY               = os.getenv("JWT_SECRET", "finmate-super-secret-key-2024")
+load_dotenv()
+logger = logging.getLogger("finmate.auth")
+
+# The old hardcoded fallback was public, so anyone could forge tokens with it.
+_OLD_PUBLIC_DEFAULT = "finmate-super-secret-key-2024"
+SECRET_KEY = os.getenv("JWT_SECRET", "").strip()
+if not SECRET_KEY or SECRET_KEY == _OLD_PUBLIC_DEFAULT:
+    raise RuntimeError(
+        "JWT_SECRET is not set (or is the old public default). Add a long random value to .env "
+        "or your host's environment, e.g. generate one with: "
+        "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    )
+if len(SECRET_KEY) < 32:
+    logger.warning("JWT_SECRET is shorter than 32 characters; use a longer random value.")
+
 ALGORITHM                = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
 DATABASE_URL             = os.getenv("DATABASE_URL", "")
@@ -35,9 +50,6 @@ def get_db():
         conn = sqlite3.connect(DB_FILE)
         conn.row_factory = sqlite3.Row
         return conn
-
-# ─── Placeholder for parameterized queries ────────────────────────
-PH = "%s" if USE_POSTGRES else "?"
 
 # ─── DB Init ──────────────────────────────────────────────────────
 def init_db():
@@ -102,6 +114,10 @@ def init_db():
 
     conn.commit()
     conn.close()
+    if not USE_POSTGRES:
+        logger.warning("Using SQLite file %s. On hosts with ephemeral disks (e.g. Render) "
+                       "set DATABASE_URL to Postgres or user data is lost on redeploy.",
+                       os.path.abspath(DB_FILE))
     print("✓ Database initialized")
 
 # ─── Password Utils ───────────────────────────────────────────────
@@ -149,18 +165,6 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)
         "name"   : payload["name"],
     }
 
-def get_current_user_optional(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
-    if not credentials:
-        return None
-    payload = decode_token(credentials.credentials)
-    if not payload:
-        return None
-    return {
-        "user_id": int(payload["sub"]),
-        "email"  : payload["email"],
-        "name"   : payload["name"],
-    }
-
 # ─── DB query helper ──────────────────────────────────────────────
 def fetchone(conn, query, params=()):
     """Execute query and return one row as dict."""
@@ -175,20 +179,6 @@ def fetchone(conn, query, params=()):
     if USE_POSTGRES:
         return dict(row)  # RealDictCursor returns dict-like
     return dict(row)      # sqlite3.Row also supports dict()
-
-def execute(conn, query, params=()):
-    """Execute a write query."""
-    c = conn.cursor()
-    if USE_POSTGRES:
-        query = query.replace("?", "%s")
-    c.execute(query, params)
-    # Return lastrowid for INSERT
-    if USE_POSTGRES:
-        try:
-            return c.fetchone()  # For RETURNING clause
-        except:
-            return None
-    return c.lastrowid
 
 # ─── Profile Helpers ──────────────────────────────────────────────
 def load_user_profile(user_id: int) -> dict:

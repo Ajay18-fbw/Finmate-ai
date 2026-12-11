@@ -1,5 +1,6 @@
 from groq import Groq
 from dotenv import load_dotenv
+from verdict import VERDICT_LINE_INSTRUCTION
 import os
 
 load_dotenv()
@@ -260,6 +261,10 @@ Max 350 words.
 
     else:
         prompt = f"Analyze this {trading_style} trading opportunity and give BUY/HOLD/SELL with entry, stop loss, target: {stock_data}"
+
+    # Machine-readable last line; main.py reads it with verdict.extract_verdict().
+    options = "BULLISH, NEUTRAL, BEARISH" if asset_type == "index" else "BUY, HOLD, SELL, AVOID"
+    prompt += "\n" + VERDICT_LINE_INSTRUCTION.format(options=options)
 
     response = client.chat.completions.create(
         model      = "llama-3.3-70b-versatile",

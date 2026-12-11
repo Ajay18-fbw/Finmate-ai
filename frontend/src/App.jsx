@@ -1,7 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef } from "react"
 import axios from "axios"
 
-const API = "http://localhost:8000"
+// Backend address: set VITE_API_URL (see frontend/.env.example); falls back to local dev.
+const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "")
+
+// Tax rules year shown in the UI; keep in step with DEFAULT_FY in tax_calculator.py.
+const TAX_YEAR_LABEL = "Tax year 2026-27"
 
 // ─── Auth helpers ─────────────────────────────────────────────────
 const getToken  = ()    => { try { return localStorage.getItem("fm-token") }  catch { return null } }
@@ -9,6 +13,33 @@ const setToken  = (t)   => { try { localStorage.setItem("fm-token", t) }      ca
 const clearAuth = ()    => { try { localStorage.removeItem("fm-token"); localStorage.removeItem("fm-user") } catch {} }
 const getUser   = ()    => { try { return JSON.parse(localStorage.getItem("fm-user") || "null") } catch { return null } }
 const setUser   = (u)   => { try { localStorage.setItem("fm-user", JSON.stringify(u)) } catch {} }
+// /auth/login returns {id}, /auth/me returns {user_id}
+const userId    = (u)   => (u ? (u.id ?? u.user_id) : undefined)
+
+// Sign out everywhere: drop the session and reload so no in-memory state
+// (chat, last stock, watchlist) carries over to the next person.
+const logout = () => { clearAuth(); window.location.reload() }
+
+// Per-user preferences are stored as "<key>:<userId>", so a second person on
+// the same browser never sees the first person's watchlist or risk profile.
+const prefKey = (base, uid) => `${base}:${uid}`
+const parsePref = (raw) => { try { return JSON.parse(raw) } catch { return raw } } // old values were plain strings
+const readPref = (base, uid, fallback) => {
+  if (uid === undefined) return fallback
+  try {
+    let raw = localStorage.getItem(prefKey(base, uid))
+    if (raw === null) {
+      // one-time move of data saved before per-user keys existed
+      raw = localStorage.getItem(base)
+      if (raw !== null) { localStorage.setItem(prefKey(base, uid), raw); localStorage.removeItem(base) }
+    }
+    return raw === null ? fallback : parsePref(raw)
+  } catch { return fallback }
+}
+const writePref = (base, uid, value) => {
+  if (uid === undefined) return
+  try { localStorage.setItem(prefKey(base, uid), JSON.stringify(value)) } catch {}
+}
 
 // Axios auth interceptor — auto-attach token to every request
 axios.interceptors.request.use(cfg => {
@@ -16,10 +47,16 @@ axios.interceptors.request.use(cfg => {
   if (token) cfg.headers["Authorization"] = `Bearer ${token}`
   return cfg
 })
+// Log out only when a stored session is rejected. A 401 from the login or
+// register form just means wrong credentials and must reach the form's error message.
+const AUTH_FORM_PATHS = ["/auth/login", "/auth/register"]
 axios.interceptors.response.use(
   r => r,
   err => {
-    if (err.response?.status === 401) { clearAuth(); window.location.reload() }
+    const h = err.config?.headers
+    const sentToken = !!(h && (typeof h.get === "function" ? h.get("Authorization") : h.Authorization))
+    const isAuthForm = AUTH_FORM_PATHS.some(p => (err.config?.url || "").includes(p))
+    if (err.response?.status === 401 && sentToken && !isAuthForm) logout()
     return Promise.reject(err)
   }
 )
@@ -144,11 +181,12 @@ const fmt = v => (!v && v !== 0) || v === "N/A" ? "—" : typeof v === "number" 
 const pct = v => { if (!v && v !== 0) return "—"; const n = parseFloat(v); return `${n >= 0 ? "▲" : "▼"} ${Math.abs(n).toFixed(2)}%` }
 const clrVal = (v, T) => parseFloat(v) >= 0 ? T.green : T.red
 
-function getVerdict(report) {
-  if (!report) return null
-  if (report.includes("BUY"))  return { text: "BUY",  k: "green" }
-  if (report.includes("SELL")) return { text: "SELL", k: "red" }
-  return { text: "HOLD", k: "amber" }
+// The backend reads the report's FINAL_VERDICT line (see verdict.py). No verdict -> no badge,
+// rather than guessing from words in the text.
+const VERDICT_COLOR = { BUY: "green", BULLISH: "green", HOLD: "amber", NEUTRAL: "amber", SELL: "red", AVOID: "red", BEARISH: "red" }
+function getVerdict(verdict) {
+  const k = VERDICT_COLOR[verdict]
+  return k ? { text: verdict, k } : null
 }
 
 // ─── Shared primitives ───────────────────────────────────────────
@@ -592,7 +630,7 @@ function HomePage({ setTab, setInput, chatInputRef, T, watchlist, setWatchlist, 
   const features = [
     { icon: "💬", title: "AI Financial Advisor", desc: "CA + Broker level personalized advice", tab: "chat" },
     { icon: "📊", title: "Stock Analysis",        desc: "AI-powered Buy / Hold / Sell reports",  tab: "stocks" },
-    { icon: "🧾", title: "Tax Calculator",        desc: "Old vs New regime — 2024-25",           tab: "tax" },
+    { icon: "🧾", title: "Tax Calculator",        desc: `Old vs New regime — ${TAX_YEAR_LABEL}`, tab: "tax" },
     { icon: "📈", title: "SIP Planner",           desc: "Goal planning & returns calculator",    tab: "sip" },
   ]
   const quickAsks = ["How to start a SIP?", "Best 80C investment options?", "What is an emergency fund?", "ELSS vs PPF — which is better?"]
@@ -641,7 +679,7 @@ function HomePage({ setTab, setInput, chatInputRef, T, watchlist, setWatchlist, 
 
       <Card T={T} style={{ padding: 0, overflow: "hidden" }}>
         <div className="four-col" style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)" }}>
-          {[["60+", "Symbols covered"], ["LLaMA 3.3", "AI model"], ["2024-25", "Tax year"], ["Hi / En", "Languages"]].map(([v, l], i) => (
+          {[["60+", "Symbols covered"], ["LLaMA 3.3", "AI model"], [TAX_YEAR_LABEL.replace("Tax year ", ""), "Tax year"], ["Hi / En", "Languages"]].map(([v, l], i) => (
             <div key={i} style={{ padding: "16px 14px", textAlign: "center", borderRight: i < 3 ? `1px solid ${T.border}` : "none" }}>
               <div style={{ fontSize: 18, fontWeight: 600, color: T.accent, fontFamily: T.mono }}>{v}</div>
               <div style={{ fontSize: 11, color: T.textSub, marginTop: 3 }}>{l}</div>
@@ -656,7 +694,7 @@ function HomePage({ setTab, setInput, chatInputRef, T, watchlist, setWatchlist, 
 }
 
 // ─── CHAT PAGE — CA + BROKER LEVEL ───────────────────────────────
-function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef, chatInputRef, lastStockData, lastStockReport, riskProfile, T }) {
+function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef, chatInputRef, lastStockData, riskProfile, T }) {
   const [rows, setRows] = useState(1)
 
   // Context chips based on last analyzed stock
@@ -768,7 +806,12 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef,
 
 // ─── STOCKS PAGE ──────────────────────────────────────────────────
 function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, stockLoading, stockError, analyzeStock, T, addToWatchlist, isWatched, tradingStyle, setTradingStyle }) {
-  const verdict = getVerdict(stockReport)
+  const verdict = getVerdict(stockData?.verdict)
+  // When the typed text was matched by prefix or Yahoo search, say what we picked.
+  const resolvedNote = stockData?.resolved && ["prefix", "search"].includes(stockData.resolved.how)
+    && String(stockData.searched || "").trim().toUpperCase() !== stockData.resolved.symbol.toUpperCase()
+    ?`Showing ${stockData.resolved.name} (${stockData.resolved.symbol}) for “${stockData.searched}”`
+    : null
   const [activeCategory, setActiveCategory] = useState("All")
 
   const styleOptions = [
@@ -892,6 +935,11 @@ function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, st
             </div>
             <div style={{ padding: "16px 18px" }}>
               <div style={{ fontSize: 12, color: T.textSub, marginBottom: 6 }}>{stockData.name}</div>
+              {resolvedNote && (
+                <div style={{ fontSize: 11, color: T.amber, background: T.amberBg, border: `1px solid ${T.amberBd}`, borderRadius: 6, padding: "4px 8px", marginBottom: 8, display: "inline-block" }}>
+                  {resolvedNote} — not what you meant? Search the exact ticker, e.g. HDFCLIFE.NS
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 30, fontWeight: 600, color: T.text, fontFamily: T.mono }}>{stockData.currency} {fmt(stockData.current_price)}</span>
                 <span style={{ fontSize: 14, fontWeight: 500, color: clrVal(stockData.price_change_1d, T) }}>{pct(stockData.price_change_1d)} today</span>
@@ -971,16 +1019,16 @@ function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, st
 // ─── TAX PAGE ─────────────────────────────────────────────────────
 function TaxPage({ taxForm, setTaxForm, taxResult, taxLoading, calculateTax, T }) {
   const fields = [
-    { key: "annual_salary",   label: "Annual Salary",          placeholder: "e.g. 800000", help: "Total gross CTC per year" },
-    { key: "investments_80c", label: "80C investments",        placeholder: "e.g. 150000", help: "PPF, ELSS, LIC — max ₹1,50,000" },
-    { key: "insurance_80d",   label: "Health insurance (80D)", placeholder: "e.g. 25000",  help: "Medical premium — max ₹25,000" },
-    { key: "hra",             label: "HRA exemption",          placeholder: "e.g. 120000", help: "If HRA received from employer" },
+    { key: "annual_salary",   label: "Annual Salary",          placeholder: "e.g. 800000", help: "Gross salary per year, before deductions" },
+    { key: "investments_80c", label: "80C investments",        placeholder: "e.g. 150000", help: "PPF, ELSS, EPF, LIC — max ₹1,50,000 · old regime only" },
+    { key: "insurance_80d",   label: "Health insurance (80D)", placeholder: "e.g. 25000",  help: "Medical premium — max ₹25,000 · old regime only" },
+    { key: "hra",             label: "HRA exemption",          placeholder: "e.g. 120000", help: "Exempt HRA amount · old regime only" },
   ]
   return (
     <div className="fade-in" style={{ maxWidth: 680, margin: "0 auto", padding: "20px 20px 80px" }}>
       <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 20, fontWeight: 500, color: T.text, marginBottom: 4 }}>Tax Calculator 2024-25</h2>
-        <p style={{ fontSize: 13, color: T.textSub }}>Old vs New regime — find which saves you more money.</p>
+        <h2 style={{ fontSize: 20, fontWeight: 500, color: T.text, marginBottom: 4 }}>Tax Calculator</h2>
+        <p style={{ fontSize: 13, color: T.textSub }}>Old vs New regime ({TAX_YEAR_LABEL} rules, salaried, below 60) — find which saves you more money.</p>
       </div>
       <Card T={T} style={{ marginBottom: 16 }}>
         <SLabel T={T}>Your Details</SLabel>
@@ -1001,7 +1049,9 @@ function TaxPage({ taxForm, setTaxForm, taxResult, taxLoading, calculateTax, T }
           <div style={{ background: T.greenBg, border: `1px solid ${T.greenBd}`, borderRadius: 12, padding: "18px 20px", marginBottom: 14, textAlign: "center" }}>
             <div style={{ fontSize: 11, color: T.green, fontWeight: 600, textTransform: "uppercase", letterSpacing: "1px", marginBottom: 6 }}>Best Option for You</div>
             <div style={{ fontSize: 24, fontWeight: 600, color: T.text, marginBottom: 6 }}>{taxResult.better_regime} ✅</div>
-            <div style={{ fontSize: 13, color: T.textSub }}>You save <strong style={{ color: T.green, fontSize: 16 }}>₹{taxResult.you_save?.toLocaleString()}</strong> per year</div>
+            {taxResult.you_save > 0
+              ? <div style={{ fontSize: 13, color: T.textSub }}>You save <strong style={{ color: T.green, fontSize: 16 }}>₹{taxResult.you_save?.toLocaleString("en-IN")}</strong> per year</div>
+              : <div style={{ fontSize: 13, color: T.textSub }}>Both regimes cost the same — the new regime needs no investment proofs.</div>}
           </div>
           <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
             {[{ label: "Old Regime", val: taxResult.old_regime_tax, monthly: taxResult.monthly_old, c: T.amber, better: taxResult.better_regime?.toLowerCase().includes("old") }, { label: "New Regime", val: taxResult.new_regime_tax, monthly: taxResult.monthly_new, c: T.green, better: taxResult.better_regime?.toLowerCase().includes("new") }].map((r, i) => (
@@ -1014,8 +1064,11 @@ function TaxPage({ taxForm, setTaxForm, taxResult, taxLoading, calculateTax, T }
           </div>
           <Card T={T} style={{ marginBottom: 12 }}>
             <SLabel T={T}>Breakdown</SLabel>
-            <DataRow T={T} label="Annual Salary" value={`₹${taxResult.annual_salary?.toLocaleString()}`} />
-            <DataRow T={T} label="Total Deductions" value={`₹${taxResult.deductions_used?.toLocaleString()}`} />
+            <DataRow T={T} label="Rules used" value={taxResult.financial_year_label} />
+            <DataRow T={T} label="Annual Salary" value={`₹${taxResult.annual_salary?.toLocaleString("en-IN")}`} />
+            <DataRow T={T} label="Old regime deductions (incl. ₹50,000 standard)" value={`₹${taxResult.deductions_used?.toLocaleString("en-IN")}`} />
+            <DataRow T={T} label="Taxable income — old regime" value={`₹${taxResult.taxable_income_old?.toLocaleString("en-IN")}`} />
+            <DataRow T={T} label="Taxable income — new regime (after ₹75,000 standard)" value={`₹${taxResult.taxable_income_new?.toLocaleString("en-IN")}`} />
             <DataRow T={T} label="Effective Tax Rate" value={`${taxResult.effective_rate}%`} />
           </Card>
           <Card T={T}>
@@ -1033,6 +1086,27 @@ function TaxPage({ taxForm, setTaxForm, taxResult, taxLoading, calculateTax, T }
 }
 
 // ─── SIP PAGE ─────────────────────────────────────────────────────
+function DonutChart({ invested, returns, T }) {
+  const total = (invested || 0) + (returns || 0); if (!total) return null
+  const r = 46, cx = 58, cy = 58, circ = 2 * Math.PI * r
+  const dash = circ * (invested / total)
+  return (
+    <svg width={116} height={116} viewBox="0 0 116 116">
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.bgTer} strokeWidth={13} />
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.green} strokeWidth={13}
+        strokeDasharray={`${circ - dash} ${dash}`} strokeLinecap="butt"
+        transform={`rotate(-90 ${cx} ${cy})`} />
+      <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.accent} strokeWidth={13}
+        strokeDasharray={`${dash} ${circ - dash}`} strokeLinecap="butt"
+        transform={`rotate(-90 ${cx} ${cy})`} />
+      <text x={cx} y={cy - 5} textAnchor="middle" fontSize={9} fill={T.textTer} fontFamily="Inter,sans-serif">returns</text>
+      <text x={cx} y={cy + 10} textAnchor="middle" fontSize={13} fontWeight={600} fill={T.green} fontFamily="JetBrains Mono,monospace">
+        {Math.round((returns / total) * 100)}%
+      </text>
+    </svg>
+  )
+}
+
 function SipPage({ sipMode, setSipMode, sipForm, setSipForm, sipResult, sipLoading, calculateSip, T }) {
   const calcFields = [
     { key: "monthly_investment", label: "Monthly SIP", suffix: "₹", min: 500,   max: 100000, step: 500,  fmt: v => `₹${parseInt(v || 0).toLocaleString("en-IN")}` },
@@ -1045,27 +1119,6 @@ function SipPage({ sipMode, setSipMode, sipForm, setSipForm, sipResult, sipLoadi
     { key: "goal_years",    label: "Time period", suffix: "yrs", min: 1, max: 40, step: 1, fmt: v => `${v} years` },
   ]
   const fields = sipMode === "calculate" ? calcFields : goalFields
-
-  const DonutChart = ({ invested, returns }) => {
-    const total = (invested || 0) + (returns || 0); if (!total) return null
-    const r = 46, cx = 58, cy = 58, circ = 2 * Math.PI * r
-    const dash = circ * (invested / total)
-    return (
-      <svg width={116} height={116} viewBox="0 0 116 116">
-        <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.bgTer} strokeWidth={13} />
-        <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.green} strokeWidth={13}
-          strokeDasharray={`${circ - dash} ${dash}`} strokeLinecap="butt"
-          transform={`rotate(-90 ${cx} ${cy})`} />
-        <circle cx={cx} cy={cy} r={r} fill="none" stroke={T.accent} strokeWidth={13}
-          strokeDasharray={`${dash} ${circ - dash}`} strokeLinecap="butt"
-          transform={`rotate(-90 ${cx} ${cy})`} />
-        <text x={cx} y={cy - 5} textAnchor="middle" fontSize={9} fill={T.textTer} fontFamily="Inter,sans-serif">returns</text>
-        <text x={cx} y={cy + 10} textAnchor="middle" fontSize={13} fontWeight={600} fill={T.green} fontFamily="JetBrains Mono,monospace">
-          {Math.round((returns / total) * 100)}%
-        </text>
-      </svg>
-    )
-  }
 
   return (
     <div className="fade-in" style={{ maxWidth: 680, margin: "0 auto", padding: "20px 20px 80px" }}>
@@ -1112,7 +1165,7 @@ function SipPage({ sipMode, setSipMode, sipForm, setSipForm, sipResult, sipLoadi
         <div className="fade-up">
           <Card T={T} style={{ marginBottom: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
-              <DonutChart invested={sipResult.result.total_invested} returns={sipResult.result.total_returns} />
+              <DonutChart invested={sipResult.result.total_invested} returns={sipResult.result.total_returns} T={T} />
               <div style={{ flex: 1, minWidth: 180 }}>
                 <div className="three-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
                   {[["Invested", `₹${sipResult.result.total_invested?.toLocaleString()}`, T.textSub], ["Future value", `₹${sipResult.result.future_value?.toLocaleString()}`, T.accent], ["Returns", `₹${sipResult.result.total_returns?.toLocaleString()}`, T.green], ["Wealth gained", `${sipResult.result.wealth_gained}%`, T.green], ["Period", `${sipResult.result.years} yrs`, T.text], ["Monthly end", `₹${sipResult.result.monthly_at_maturity?.toLocaleString()}`, T.accent]].map(([l, v, c], i) => (
@@ -1349,6 +1402,24 @@ function NewsPage({ T }) {
 }
 
 // ─── COMPARE PAGE ─────────────────────────────────────────────────
+function MetricRow({ label, v1, v2, higherIsBetter = true, T }) {
+  const n1 = parseFloat(v1), n2 = parseFloat(v2)
+  const valid = !isNaN(n1) && !isNaN(n2)
+  const w1 = valid && (higherIsBetter ? n1 > n2 : n1 < n2)
+  const w2 = valid && (higherIsBetter ? n2 > n1 : n2 < n1)
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 120px 1fr", gap: 8, padding: "8px 0", borderBottom: `1px solid ${T.border}`, alignItems: "center" }}>
+      <div style={{ fontSize: 12, fontWeight: w1 ? 600 : 400, color: w1 ? T.green : T.text, fontFamily: T.mono, textAlign: "right" }}>
+        {v1 || "—"}{w1 && " ✓"}
+      </div>
+      <div style={{ fontSize: 11, color: T.textTer, textAlign: "center" }}>{label}</div>
+      <div style={{ fontSize: 12, fontWeight: w2 ? 600 : 400, color: w2 ? T.green : T.text, fontFamily: T.mono }}>
+        {w2 && "✓ "}{v2 || "—"}
+      </div>
+    </div>
+  )
+}
+
 function ComparePage({ T, analyzeStock, setTab }) {
   const [sym1, setSym1] = useState("")
   const [sym2, setSym2] = useState("")
@@ -1362,7 +1433,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
   useEffect(() => {
     if (sym1.length < 2) { setSug1([]); return }
     const t = setTimeout(async () => {
-      try { const r = await axios.get(`${API}/search/${sym1}`); setSug1(r.data.results.slice(0,5)) } catch {}
+      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym1)}`); setSug1(r.data.results.slice(0,5)) } catch {}
     }, 300)
     return () => clearTimeout(t)
   }, [sym1])
@@ -1371,7 +1442,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
   useEffect(() => {
     if (sym2.length < 2) { setSug2([]); return }
     const t = setTimeout(async () => {
-      try { const r = await axios.get(`${API}/search/${sym2}`); setSug2(r.data.results.slice(0,5)) } catch {}
+      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym2)}`); setSug2(r.data.results.slice(0,5)) } catch {}
     }, 300)
     return () => clearTimeout(t)
   }, [sym2])
@@ -1380,31 +1451,13 @@ function ComparePage({ T, analyzeStock, setTab }) {
     if (!sym1.trim() || !sym2.trim()) return
     setLoading(true); setResult(null); setError("")
     try {
-      const r = await axios.get(`${API}/compare/${encodeURIComponent(sym1)}/${encodeURIComponent(sym2)}`)
+      const r = await axios.get(`${API}/compare`, { params: { sym1, sym2 } })
       setResult(r.data)
     } catch { setError("Comparison failed. Please check the symbols and try again.") }
     finally { setLoading(false) }
   }
 
   const presets = [["TCS.NS", "INFY.NS"], ["RELIANCE.NS", "HDFCBANK.NS"], ["BTC-USD", "ETH-USD"], ["AAPL", "MSFT"]]
-
-  const MetricRow = ({ label, v1, v2, higherIsBetter = true, T }) => {
-    const n1 = parseFloat(v1), n2 = parseFloat(v2)
-    const valid = !isNaN(n1) && !isNaN(n2)
-    const w1 = valid && (higherIsBetter ? n1 > n2 : n1 < n2)
-    const w2 = valid && (higherIsBetter ? n2 > n1 : n2 < n1)
-    return (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 120px 1fr", gap: 8, padding: "8px 0", borderBottom: `1px solid ${T.border}`, alignItems: "center" }}>
-        <div style={{ fontSize: 12, fontWeight: w1 ? 600 : 400, color: w1 ? T.green : T.text, fontFamily: T.mono, textAlign: "right" }}>
-          {v1 || "—"}{w1 && " ✓"}
-        </div>
-        <div style={{ fontSize: 11, color: T.textTer, textAlign: "center" }}>{label}</div>
-        <div style={{ fontSize: 12, fontWeight: w2 ? 600 : 400, color: w2 ? T.green : T.text, fontFamily: T.mono }}>
-          {w2 && "✓ "}{v2 || "—"}
-        </div>
-      </div>
-    )
-  }
 
   const d1 = result?.sym1?.data
   const d2 = result?.sym2?.data
@@ -1490,7 +1543,6 @@ function ComparePage({ T, analyzeStock, setTab }) {
               { data: d1, raw: sym1, isWinner: result.winner && d1.name && result.winner.toLowerCase().includes(d1.name.toLowerCase().split(" ")[0]) },
               { data: d2, raw: sym2, isWinner: result.winner && d2.name && result.winner.toLowerCase().includes(d2.name.toLowerCase().split(" ")[0]) },
             ].map(({ data: d, raw, isWinner }, idx) => {
-              const verdict = getVerdict(isWinner ? "BUY" : "")
               return (
                 <div key={idx} style={{ background: T.bg, border: `2px solid ${isWinner ? T.green : T.border}`, borderRadius: 12, padding: "14px 16px", position: "relative", transition: "border-color 0.3s" }}>
                   {isWinner && (
@@ -1638,11 +1690,6 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
     { key: "positional",  icon: "📅", label: "Positional",  desc: "Weeks to months" },
     { key: "longterm",    icon: "🌱", label: "Long-term",   desc: "1+ year investment" },
   ]
-
-  const memberSince = () => {
-    // approximate from token
-    return "June 2025"
-  }
 
   if (loading) return (
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
@@ -1817,6 +1864,45 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
 
 
 // ─── SCREENER PAGE ────────────────────────────────────────────────
+// Row components live at top level: defined inside ScreenerPage they were a new
+// component type on every render, so the sliders remounted mid-drag.
+function ScreenerSliderRow({ label, minKey, maxKey, min, max, step = 1, suffix = "", filters, setF, T }) {
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 500, color: T.textSub }}>{label}</span>
+        <span style={{ fontSize: 12, fontWeight: 600, color: T.text, fontFamily: T.mono }}>
+          {filters[minKey]}{suffix} — {filters[maxKey] >= 9000 ? "∞" : filters[maxKey] + suffix}
+        </span>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input type="range" min={min} max={max} step={step} value={filters[minKey]}
+          onChange={e => setF(minKey, parseFloat(e.target.value))}
+          style={{ flex: 1, accentColor: T.accent }} />
+        <input type="range" min={min} max={max} step={step} value={filters[maxKey]}
+          onChange={e => setF(maxKey, parseFloat(e.target.value))}
+          style={{ flex: 1, accentColor: T.accent }} />
+      </div>
+    </div>
+  )
+}
+
+function ScreenerSelectRow({ label, fkey, options, filters, setF, T }) {
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{label}</label>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {options.map(([val, lbl]) => (
+          <button key={val} onClick={() => setF(fkey, val)}
+            style={{ padding: "5px 14px", borderRadius: 16, fontSize: 12, fontWeight: 500, border: `1px solid ${filters[fkey] === val ? T.accent : T.border}`, background: filters[fkey] === val ? T.accentBg : T.bg, color: filters[fkey] === val ? T.accent : T.textSub, cursor: "pointer", transition: "all 0.15s" }}>
+            {lbl}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ScreenerPage({ T, analyzeStock, setTab }) {
   const [filters, setFilters] = useState({
     min_rsi    : 0,   max_rsi  : 100,
@@ -1860,38 +1946,7 @@ function ScreenerPage({ T, analyzeStock, setTab }) {
     finally { setLoading(false) }
   }
 
-  const SliderRow = ({ label, minKey, maxKey, min, max, step = 1, suffix = "" }) => (
-    <div style={{ marginBottom: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-        <span style={{ fontSize: 12, fontWeight: 500, color: T.textSub }}>{label}</span>
-        <span style={{ fontSize: 12, fontWeight: 600, color: T.text, fontFamily: T.mono }}>
-          {filters[minKey]}{suffix} — {filters[maxKey] >= 9000 ? "∞" : filters[maxKey] + suffix}
-        </span>
-      </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        <input type="range" min={min} max={max} step={step} value={filters[minKey]}
-          onChange={e => setF(minKey, parseFloat(e.target.value))}
-          style={{ flex: 1, accentColor: T.accent }} />
-        <input type="range" min={min} max={max} step={step} value={filters[maxKey]}
-          onChange={e => setF(maxKey, parseFloat(e.target.value))}
-          style={{ flex: 1, accentColor: T.accent }} />
-      </div>
-    </div>
-  )
-
-  const SelectRow = ({ label, fkey, options }) => (
-    <div style={{ marginBottom: 14 }}>
-      <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{label}</label>
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {options.map(([val, lbl]) => (
-          <button key={val} onClick={() => setF(fkey, val)}
-            style={{ padding: "5px 14px", borderRadius: 16, fontSize: 12, fontWeight: 500, border: `1px solid ${filters[fkey] === val ? T.accent : T.border}`, background: filters[fkey] === val ? T.accentBg : T.bg, color: filters[fkey] === val ? T.accent : T.textSub, cursor: "pointer", transition: "all 0.15s" }}>
-            {lbl}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
+  const rowProps = { filters, setF, T }
 
   return (
     <div className="fade-in" style={{ maxWidth: 1000, margin: "0 auto", padding: "20px 20px 80px" }}>
@@ -1924,14 +1979,14 @@ function ScreenerPage({ T, analyzeStock, setTab }) {
         <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 14, padding: "18px 20px", position: "sticky", top: 70 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: T.textTer, textTransform: "uppercase", letterSpacing: "1px", marginBottom: 16 }}>Filters</div>
 
-          <SelectRow label="Asset Type" fkey="asset_type" options={[["all","All"],["stock","Stocks"],["crypto","Crypto"],["commodity","Commodities"],["index","Indices"]]} />
-          <SelectRow label="MACD Signal" fkey="macd_signal" options={[["any","Any"],["bullish","Bullish 🟢"],["bearish","Bearish 🔴"]]} />
-          <SelectRow label="Trend" fkey="trend" options={[["any","Any"],["up","Uptrend 🟢"],["down","Downtrend 🔴"]]} />
+          <ScreenerSelectRow {...rowProps} label="Asset Type" fkey="asset_type" options={[["all","All"],["stock","Stocks"],["crypto","Crypto"],["commodity","Commodities"],["index","Indices"]]} />
+          <ScreenerSelectRow {...rowProps} label="MACD Signal" fkey="macd_signal" options={[["any","Any"],["bullish","Bullish 🟢"],["bearish","Bearish 🔴"]]} />
+          <ScreenerSelectRow {...rowProps} label="Trend" fkey="trend" options={[["any","Any"],["up","Uptrend 🟢"],["down","Downtrend 🔴"]]} />
 
-          <SliderRow label="RSI Range" minKey="min_rsi" maxKey="max_rsi" min={0} max={100} step={1} />
-          <SliderRow label="P/E Ratio" minKey="min_pe" maxKey="max_pe" min={0} max={200} step={1} />
-          <SliderRow label="1Y Return %" minKey="min_1y" maxKey="max_1y" min={-100} max={500} step={5} suffix="%" />
-          <SliderRow label="1D Change %" minKey="min_1d" maxKey="max_1d" min={-20} max={20} step={0.5} suffix="%" />
+          <ScreenerSliderRow {...rowProps} label="RSI Range" minKey="min_rsi" maxKey="max_rsi" min={0} max={100} step={1} />
+          <ScreenerSliderRow {...rowProps} label="P/E Ratio" minKey="min_pe" maxKey="max_pe" min={0} max={200} step={1} />
+          <ScreenerSliderRow {...rowProps} label="1Y Return %" minKey="min_1y" maxKey="max_1y" min={-100} max={500} step={5} suffix="%" />
+          <ScreenerSliderRow {...rowProps} label="1D Change %" minKey="min_1d" maxKey="max_1d" min={-20} max={20} step={0.5} suffix="%" />
 
           <div style={{ display: "flex", gap: 8 }}>
             <button onClick={runScreener} disabled={loading}
@@ -2062,12 +2117,17 @@ export default function App() {
     const token = getToken()
     if (!token) { setAuthChecked(true); return }
     axios.get(`${API}/auth/me`)
-      .then(r => { setAuthUser(r.data.user); setUser(r.data.user); setAuthChecked(true) })
-      .catch(() => { clearAuth(); setAuthUser(null); setAuthChecked(true) })
+      .then(r => {
+        const u = { id: userId(r.data.user), name: r.data.user.name, email: r.data.user.email }
+        setAuthUser(u); setUser(u); setAuthChecked(true)
+      })
+      // A rejected token (401) is handled by the interceptor. Any other failure
+      // (backend asleep, network down) keeps the saved session instead of logging out.
+      .catch(() => setAuthChecked(true))
   }, [])
 
   const handleAuth = (user) => { setAuthUser(user) }
-  const handleLogout = () => { clearAuth(); setAuthUser(null) }
+  const uid = userId(authUser)
 
   // Dark mode
   const [darkMode, setDarkMode] = useState(() => {
@@ -2081,10 +2141,8 @@ export default function App() {
     try { localStorage.setItem("fm-dark", darkMode) } catch {}
   }, [darkMode, T])
 
-  // Risk profile
-  const [riskProfile, setRiskProfile] = useState(() => {
-    try { return localStorage.getItem("fm-risk") || null } catch { return null }
-  })
+  // Risk profile (per user)
+  const [riskProfile, setRiskProfile] = useState(() => readPref("fm-risk", userId(getUser()), null))
   const [showRiskModal, setShowRiskModal] = useState(false)
 
   // Nav
@@ -2120,22 +2178,28 @@ export default function App() {
   const [sipResult, setSipResult] = useState(null)
   const [sipLoading, setSipLoading] = useState(false)
 
-  // Trading style (from profile, persisted)
-  const [tradingStyle, setTradingStyle] = useState(() => {
-    try { return localStorage.getItem("fm-trading-style") || "swing" } catch { return "swing" }
-  })
+  // Trading style (per user)
+  const [tradingStyle, setTradingStyle] = useState(() => readPref("fm-trading-style", userId(getUser()), "swing"))
   const saveTradingStyle = (s) => {
     setTradingStyle(s)
-    try { localStorage.setItem("fm-trading-style", s) } catch {}
+    writePref("fm-trading-style", uid, s)
   }
 
-  // Watchlist
-  const [watchlist, setWatchlist] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("fm-watchlist") || "[]") } catch { return [] }
-  })
+  // Watchlist (per user, this browser only until server sync lands in Phase 2)
+  const [watchlist, setWatchlist] = useState(() => readPref("fm-watchlist", userId(getUser()), []))
+  // uidRef = whose watchlist is in state. Saving depends on [watchlist] only, so a
+  // login never writes the previous (empty) list over the new user's saved one.
+  const uidRef = useRef(uid)
+  useEffect(() => { writePref("fm-watchlist", uidRef.current, watchlist) }, [watchlist])
+
+  // Someone logged in without a page reload: load their own preferences.
   useEffect(() => {
-    try { localStorage.setItem("fm-watchlist", JSON.stringify(watchlist)) } catch {}
-  }, [watchlist])
+    if (uidRef.current === uid) return
+    uidRef.current = uid
+    setWatchlist(readPref("fm-watchlist", uid, []))
+    setRiskProfile(readPref("fm-risk", uid, null))
+    setTradingStyle(readPref("fm-trading-style", uid, "swing"))
+  }, [uid])
 
   const addToWatchlist = (symbol, name) => {
     setWatchlist(prev => {
@@ -2151,7 +2215,7 @@ export default function App() {
   useEffect(() => {
     if (symbol.length < 2) { setSuggestions([]); return }
     const t = setTimeout(async () => {
-      try { const r = await axios.get(`${API}/search/${symbol}`); setSuggestions(r.data.results) } catch { setSuggestions([]) }
+      try { const r = await axios.get(`${API}/search/${encodeURIComponent(symbol)}`); setSuggestions(r.data.results) } catch { setSuggestions([]) }
     }, 300)
     return () => clearTimeout(t)
   }, [symbol])
@@ -2163,7 +2227,7 @@ export default function App() {
 
   const saveRisk = (r) => {
     setRiskProfile(r)
-    try { localStorage.setItem("fm-risk", r) } catch {}
+    writePref("fm-risk", uid, r)
     setShowRiskModal(false)
   }
 
@@ -2210,8 +2274,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     setSymbol(s); setSuggestions([]); setStockLoading(true)
     setStockData(null); setStockReport(""); setStockError("")
     try {
-      const r = await axios.get(`${API}/analyze/${s}?trading_style=${style}`)
-      setStockData({ ...r.data.data, market_status: r.data.market_status })
+      const r = await axios.get(`${API}/analyze/${encodeURIComponent(s.trim())}`, { params: { trading_style: style } })
+      setStockData({ ...r.data.data, market_status: r.data.market_status, verdict: r.data.verdict, resolved: r.data.resolved, searched: r.data.searched })
       setStockReport(r.data.report)
     } catch { setStockError("Stock not found. Check the name or symbol and try again.") }
     finally { setStockLoading(false) }
@@ -2313,7 +2377,14 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
               {authUser?.name?.charAt(0)?.toUpperCase() || "U"}
             </div>
             <span style={{ fontSize: 12, fontWeight: 500, color: T.text }}>{authUser?.name?.split(" ")[0]}</span>
-            <span style={{ fontSize: 10, color: T.textTer }}>▾</span>
+          </button>
+
+          {/* Sign out (desktop; mobile has it in the menu) */}
+          <button className="desktop-only" onClick={logout} title="Sign out"
+            style={{ alignItems: "center", gap: 4, padding: "5px 10px", borderRadius: 20, border: `1px solid ${T.border}`, background: T.bgSub, fontSize: 12, color: T.textSub, cursor: "pointer", transition: "all 0.15s" }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = T.redBd; e.currentTarget.style.color = T.red }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
+            🚪 Sign out
           </button>
 
           {/* Mobile hamburger */}
@@ -2336,7 +2407,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
             <button onClick={() => { setDarkMode(!darkMode); setMobileMenuOpen(false) }} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, fontSize: 14, color: T.text, width: "100%" }}>
               <span style={{ fontSize: 20 }}>{darkMode ? "☀️" : "🌙"}</span> {darkMode ? "Light mode" : "Dark mode"}
             </button>
-            <button onClick={() => { handleLogout(); setMobileMenuOpen(false) }}
+            <button onClick={logout}
               style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, fontSize: 14, color: T.red, width: "100%", border: `1px solid ${T.redBd}`, background: T.redBg, marginTop: 4 }}>
               <span style={{ fontSize: 20 }}>🚪</span> Sign out
             </button>
@@ -2354,7 +2425,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
 
       {/* ── PAGES ── */}
       {tab === "home"   && <HomePage setTab={setTab} setInput={setInput} chatInputRef={chatInputRef} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} />}
-      {tab === "chat"   && <ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} lastStockReport={stockReport} riskProfile={riskProfile} T={T} />}
+      {tab === "chat"   && <ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />}
       {tab === "stocks" && <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />}
       {tab === "tax"    && <TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} T={T} />}
       {tab === "sip"     && <SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} T={T} />}

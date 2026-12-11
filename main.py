@@ -1,24 +1,35 @@
+from dotenv import load_dotenv
+load_dotenv()  # before importing modules that read the environment
+
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
 from stock_data import get_stock_data
 from ai_report import generate_report
 from tax_calculator import calculate_tax
 from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestions
 from market_utils import get_market_status
+from symbols import resolve_known, pick_search_result, search_local
+from verdict import extract_verdict
 from auth import (
     init_db, get_db, hash_password, verify_password,
-    create_token, get_current_user, get_current_user_optional,
+    create_token, get_current_user,
     load_user_profile, save_user_profile
 )
 from groq import Groq
-from dotenv import load_dotenv
 import yfinance as yf
-import json, os, math
+import logging, os, math
 
-load_dotenv()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("finmate")
+
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
+
+def server_error(message: str) -> HTTPException:
+    """Log the real exception, send the client a generic message (no internals)."""
+    logger.exception(message)
+    return HTTPException(status_code=500, detail=message)
 
 app = FastAPI(title="FinMate AI", version="3.0")
 
@@ -33,79 +44,6 @@ app.add_middleware(
 def startup():
     init_db()
 
-STOCK_DB = {
-    "reliance": ("RELIANCE.NS", "Reliance Industries"),
-    "tcs": ("TCS.NS", "Tata Consultancy Services"),
-    "tata consultancy": ("TCS.NS", "Tata Consultancy Services"),
-    "infosys": ("INFY.NS", "Infosys Limited"),
-    "infy": ("INFY.NS", "Infosys Limited"),
-    "hdfc bank": ("HDFCBANK.NS", "HDFC Bank"),
-    "hdfc": ("HDFCBANK.NS", "HDFC Bank"),
-    "icici": ("ICICIBANK.NS", "ICICI Bank"),
-    "icici bank": ("ICICIBANK.NS", "ICICI Bank"),
-    "wipro": ("WIPRO.NS", "Wipro Limited"),
-    "tata motors": ("TATAMOTORS.NS", "Tata Motors"),
-    "tatamotors": ("TATAMOTORS.NS", "Tata Motors"),
-    "sbi": ("SBIN.NS", "State Bank of India"),
-    "state bank": ("SBIN.NS", "State Bank of India"),
-    "bajaj finance": ("BAJFINANCE.NS", "Bajaj Finance"),
-    "bajaj": ("BAJFINANCE.NS", "Bajaj Finance"),
-    "airtel": ("BHARTIARTL.NS", "Bharti Airtel"),
-    "bharti airtel": ("BHARTIARTL.NS", "Bharti Airtel"),
-    "asian paints": ("ASIANPAINT.NS", "Asian Paints"),
-    "maruti": ("MARUTI.NS", "Maruti Suzuki"),
-    "maruti suzuki": ("MARUTI.NS", "Maruti Suzuki"),
-    "hul": ("HINDUNILVR.NS", "Hindustan Unilever"),
-    "hindustan unilever": ("HINDUNILVR.NS", "Hindustan Unilever"),
-    "itc": ("ITC.NS", "ITC Limited"),
-    "sun pharma": ("SUNPHARMA.NS", "Sun Pharmaceutical"),
-    "kotak": ("KOTAKBANK.NS", "Kotak Mahindra Bank"),
-    "adani": ("ADANIENT.NS", "Adani Enterprises"),
-    "ongc": ("ONGC.NS", "ONGC"),
-    "ntpc": ("NTPC.NS", "NTPC Limited"),
-    "zomato": ("ZOMATO.NS", "Zomato Limited"),
-    "paytm": ("PAYTM.NS", "Paytm"),
-    "nykaa": ("NYKAA.NS", "Nykaa"),
-    "dmart": ("DMART.NS", "DMart"),
-    "apple": ("AAPL", "Apple Inc."),
-    "aapl": ("AAPL", "Apple Inc."),
-    "microsoft": ("MSFT", "Microsoft Corporation"),
-    "msft": ("MSFT", "Microsoft Corporation"),
-    "google": ("GOOGL", "Alphabet Inc."),
-    "alphabet": ("GOOGL", "Alphabet Inc."),
-    "amazon": ("AMZN", "Amazon.com Inc."),
-    "tesla": ("TSLA", "Tesla Inc."),
-    "tsla": ("TSLA", "Tesla Inc."),
-    "meta": ("META", "Meta Platforms"),
-    "facebook": ("META", "Meta Platforms"),
-    "nvidia": ("NVDA", "NVIDIA Corporation"),
-    "nvda": ("NVDA", "NVIDIA Corporation"),
-    "netflix": ("NFLX", "Netflix Inc."),
-    "uber": ("UBER", "Uber Technologies"),
-    "bitcoin": ("BTC-USD", "Bitcoin"),
-    "btc": ("BTC-USD", "Bitcoin"),
-    "ethereum": ("ETH-USD", "Ethereum"),
-    "eth": ("ETH-USD", "Ethereum"),
-    "dogecoin": ("DOGE-USD", "Dogecoin"),
-    "usd inr": ("INR=X", "USD/INR"),
-    "dollar rupee": ("INR=X", "USD/INR"),
-    "usd jpy": ("JPY=X", "USD/JPY"),
-    "eur usd": ("EURUSD=X", "EUR/USD"),
-    "gbp usd": ("GBPUSD=X", "GBP/USD"),
-    "gold": ("GC=F", "Gold Futures"),
-    "silver": ("SI=F", "Silver Futures"),
-    "crude oil": ("CL=F", "Crude Oil Futures"),
-    "oil": ("CL=F", "Crude Oil Futures"),
-    "natural gas": ("NG=F", "Natural Gas Futures"),
-    "nifty": ("^NSEI", "Nifty 50"),
-    "nifty 50": ("^NSEI", "Nifty 50"),
-    "sensex": ("^BSESN", "BSE Sensex"),
-    "sp500": ("^GSPC", "S&P 500"),
-    "s&p 500": ("^GSPC", "S&P 500"),
-    "dow jones": ("^DJI", "Dow Jones"),
-    "nasdaq": ("^IXIC", "Nasdaq Composite"),
-}
-
 def clean_data(obj):
     if isinstance(obj, dict):
         return {k: clean_data(v) for k, v in obj.items()}
@@ -116,14 +54,18 @@ def clean_data(obj):
     return obj
 
 def resolve_symbol(query: str):
-    q = query.lower().strip()
-    if q in STOCK_DB:
-        return STOCK_DB[q][0], STOCK_DB[q][1]
-    for key, (symbol, name) in STOCK_DB.items():
-        if q in key or key in q:
-            return symbol, name
-    upper = query.upper()
-    return upper, upper
+    """Return (symbol, name, how). Known names first, then Yahoo search, then the raw text."""
+    known = resolve_known(query)
+    if known:
+        return known
+    try:
+        found = pick_search_result(yf.Search(query, max_results=8, timeout=8).quotes)
+        if found:
+            return found[0], found[1], "search"
+    except Exception:
+        logger.warning("Symbol search failed for %r", query, exc_info=True)
+    upper = query.strip().upper()
+    return upper, upper, "raw"
 
 # ─── Models ───────────────────────────────────────────────────────
 class RegisterRequest(BaseModel):
@@ -147,6 +89,24 @@ class ProfileUpdate(BaseModel):
     expenses      : int = 0
     risk_profile  : str = "moderate"
     trading_style : str = "swing"
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str = ""
+    new_password: str = ""
+
+class TaxRequest(BaseModel):
+    annual_salary  : float = Field(0, ge=0)
+    investments_80c: float = Field(0, ge=0)
+    insurance_80d  : float = Field(0, ge=0)
+    hra            : float = Field(0, ge=0)
+    financial_year : str | None = None
+
+class SipRequest(BaseModel):
+    mode              : str   = "calculate"
+    monthly_investment: float = Field(0, ge=0)
+    target_amount     : float = Field(0, ge=0)
+    annual_return     : float = Field(12, ge=0, le=100)
+    years             : int   = Field(10, ge=0, le=100)
 
 # ─── AUTH ─────────────────────────────────────────────────────────
 @app.post("/auth/register")
@@ -191,7 +151,7 @@ def register(req: RegisterRequest):
     except Exception as e:
         if "unique" in str(e).lower() or "duplicate" in str(e).lower():
             raise HTTPException(status_code=400, detail="Email already registered")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise server_error("Registration failed. Please try again.")
     finally:
         conn.close()
 
@@ -215,8 +175,8 @@ def login(req: LoginRequest):
                 "user": {"id": user["id"], "name": user["name"], "email": user["email"]}}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Login failed. Please try again.")
     finally:
         conn.close()
 
@@ -236,17 +196,19 @@ def update_profile(req: ProfileUpdate, current_user: dict = Depends(get_current_
     return {"success": True, "profile": profile}
 
 @app.post("/auth/change-password")
-def change_password(data: dict, current_user: dict = Depends(get_current_user)):
-    old_pw = data.get("old_password", "")
-    new_pw = data.get("new_password", "")
+def change_password(req: ChangePasswordRequest, current_user: dict = Depends(get_current_user)):
+    old_pw = req.old_password
+    new_pw = req.new_password
     if len(new_pw) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
     conn = get_db()
     try:
         from auth import fetchone, USE_POSTGRES
         user = fetchone(conn, "SELECT * FROM users WHERE id = ?", (current_user["user_id"],))
+        # 400, not 401: the session is valid, only the typed password is wrong.
+        # (A 401 here made the frontend log the user out.)
         if not user or not verify_password(old_pw, user["password_hash"]):
-            raise HTTPException(status_code=401, detail="Current password is incorrect")
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
         new_hash = hash_password(new_pw)
         c = conn.cursor()
         if USE_POSTGRES:
@@ -259,8 +221,8 @@ def change_password(data: dict, current_user: dict = Depends(get_current_user)):
         return {"success": True, "message": "Password changed successfully"}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Could not change password. Please try again.")
     finally:
         conn.close()
 
@@ -269,19 +231,11 @@ def change_password(data: dict, current_user: dict = Depends(get_current_user)):
 def home():
     return {"message": "FinMate AI v3.0 🚀"}
 
-@app.get("/search/{query}")
+# ":path" lets queries such as "USD/INR" reach the handler instead of 404-ing.
+@app.get("/search/{query:path}")
 def search_stocks(query: str):
-    q = query.lower().strip()
-    results, seen = [], set()
-    for key, (symbol, name) in STOCK_DB.items():
-        if (q in key or q in name.lower()) and symbol not in seen:
-            results.append({
-                "symbol"  : symbol,
-                "name"    : name,
-                "exchange": "NSE" if ".NS" in symbol else "BSE" if ".BO" in symbol
-                            else "CRYPTO" if "-USD" in symbol else "US"
-            })
-            seen.add(symbol)
+    results = search_local(query)
+    seen    = {r["symbol"] for r in results}
     if len(results) < 3:
         try:
             search = yf.Search(query, max_results=8)
@@ -292,35 +246,38 @@ def search_stocks(query: str):
                     results.append({"symbol": sym, "name": name,
                                     "exchange": item.get("exchange", "US")})
                     seen.add(sym)
-        except Exception as e:
-            print(f"yfinance search error: {e}")
+        except Exception:
+            logger.warning("yfinance search failed for %r", query, exc_info=True)
     return {"query": query, "results": results[:8]}
 
-@app.get("/analyze/{query}")
+@app.get("/analyze/{query:path}")
 def analyze_stock(query: str, trading_style: str = "swing"):
     try:
-        symbol, company = resolve_symbol(query)
-        print(f"Analyzing: {company} ({symbol}) — Style: {trading_style}")
+        symbol, company, how = resolve_symbol(query)
+        logger.info("Analyzing %s (%s) via %s — style %s", company, symbol, how, trading_style)
         data = get_stock_data(symbol)
         if not data:
             raise HTTPException(status_code=404, detail="Stock not found")
-        data       = clean_data(data)
-        report     = generate_report(data, trading_style=trading_style)
-        mkt_status = get_market_status(data.get("asset_type", "stock"), symbol)
+        data            = clean_data(data)
+        verdict, report = extract_verdict(generate_report(data, trading_style=trading_style))
+        mkt_status      = get_market_status(data.get("asset_type", "stock"), symbol)
         data["market_status"] = mkt_status
         return {
             "success"      : True,
             "symbol"       : symbol,
             "searched"     : query,
+            # how the text was matched: alias / ticker / prefix / search / raw
+            "resolved"     : {"symbol": symbol, "name": company, "how": how},
             "data"         : data,
             "report"       : report,
+            "verdict"      : verdict,   # BUY/HOLD/SELL/AVOID, BULLISH/NEUTRAL/BEARISH, or null
             "trading_style": trading_style,
             "market_status": mkt_status,
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Analysis failed. Please try again in a minute.")
 
 @app.post("/chat")
 def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
@@ -372,8 +329,8 @@ RULES:
         profile["conversation"].append({"role": "assistant", "content": reply})
         save_user_profile(current_user["user_id"], profile)
         return {"success": True, "reply": reply}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Chat is unavailable right now. Please try again.")
 
 @app.post("/goals")
 def add_goal(goal: dict, current_user: dict = Depends(get_current_user)):
@@ -390,40 +347,41 @@ def save_watchlist(data: dict, current_user: dict = Depends(get_current_user)):
     return {"success": True}
 
 @app.post("/tax")
-def tax_calculator(data: dict):
+def tax_calculator(req: TaxRequest):
     try:
         result = calculate_tax(
-            annual_salary   = data.get("annual_salary", 0),
-            investments_80c = data.get("investments_80c", 0),
-            insurance_80d   = data.get("insurance_80d", 0),
-            hra             = data.get("hra", 0)
+            annual_salary   = req.annual_salary,
+            investments_80c = req.investments_80c,
+            insurance_80d   = req.insurance_80d,
+            hra             = req.hra,
+            financial_year  = req.financial_year,
         )
         return {"success": True, "result": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:   # unsupported financial year
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise server_error("Tax calculation failed.")
 
 @app.post("/sip")
-def sip_calculator(data: dict):
+def sip_calculator(req: SipRequest):
     try:
-        mode = data.get("mode", "calculate")
-        if mode == "goal":
+        if req.mode == "goal":
             monthly = calculate_goal_sip(
-                target_amount = data.get("target_amount", 0),
-                annual_return = data.get("annual_return", 12),
-                years         = data.get("years", 10)
+                target_amount = req.target_amount,
+                annual_return = req.annual_return,
+                years         = req.years,
             )
             return {"success": True, "mode": "goal", "monthly_required": monthly}
         result      = calculate_sip(
-            monthly_investment = data.get("monthly_investment", 0),
-            annual_return      = data.get("annual_return", 12),
-            years              = data.get("years", 10)
+            monthly_investment = req.monthly_investment,
+            annual_return      = req.annual_return,
+            years              = req.years,
         )
-        suggestions = get_sip_suggestions(data.get("monthly_investment", 0),
-                                          data.get("years", 10))
+        suggestions = get_sip_suggestions(req.monthly_investment, req.years)
         return {"success": True, "mode": "calculate", "result": result,
                 "suggestions": suggestions}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("SIP calculation failed.")
     
 @app.get("/ticker")
 def get_ticker():
@@ -459,10 +417,10 @@ def get_ticker():
                     pass
             result.append(entry)
         return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Market ticker is unavailable.")
 
-@app.get("/news/{symbol}")
+@app.get("/news/{symbol:path}")
 def get_news(symbol: str):
     try:
         import feedparser, urllib.parse, datetime
@@ -525,15 +483,21 @@ def get_news(symbol: str):
             except:
                 summaries.append({**art, "sentiment": "Neutral", "ai_summary": art["title"]})
         return {"success": True, "symbol": symbol, "articles": summaries}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("News is unavailable right now.")
+
+# Query-param form (/compare?sym1=..&sym2=..) handles symbols that contain "/".
+# The path form stays for existing links.
+@app.get("/compare")
+def compare_stocks_query(sym1: str, sym2: str):
+    return compare_stocks(sym1, sym2)
 
 @app.get("/compare/{sym1}/{sym2}")
 def compare_stocks(sym1: str, sym2: str):
     try:
         results = {}
         for raw in [sym1, sym2]:
-            symbol, company = resolve_symbol(raw)
+            symbol, company, _how = resolve_symbol(raw)
             data = get_stock_data(symbol)
             if not data:
                 raise HTTPException(status_code=404, detail=f"{raw} not found")
@@ -564,8 +528,8 @@ def compare_stocks(sym1: str, sym2: str):
                 "verdict": verdict, "winner": winner}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Comparison failed. Please try again.")
 
 @app.post("/watchlist/prices")
 def watchlist_prices(data: dict):
@@ -589,8 +553,8 @@ def watchlist_prices(data: dict):
             except:
                 result.append({"symbol": sym, "price": None, "change": 0, "currency": "INR"})
         return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise server_error("Watchlist prices are unavailable.")
 
 # ─── SCREENER ─────────────────────────────────────────────────────
 SCREENER_SYMBOLS = {

@@ -1,11 +1,23 @@
-def calculate_sip(monthly_investment, annual_return, years):
+def _sip_factor(annual_return, years):
+    """Future value of Rs.1 invested at the start of every month (annuity due)."""
     r = annual_return / 12 / 100
     n = years * 12
-    
-    future_value = monthly_investment * (((1 + r) ** n - 1) / r) * (1 + r)
-    total_invested = monthly_investment * n
+    if n <= 0:
+        return 0.0
+    if r == 0:
+        return float(n)
+    return (((1 + r) ** n - 1) / r) * (1 + r)
+
+
+def calculate_sip(monthly_investment, annual_return, years):
+    monthly_investment = max(0, monthly_investment or 0)
+    years = max(0, years or 0)
+    annual_return = annual_return or 0
+
+    future_value = monthly_investment * _sip_factor(annual_return, years)
+    total_invested = monthly_investment * years * 12
     total_returns = future_value - total_invested
-    
+
     return {
         "monthly_investment" : monthly_investment,
         "annual_return"      : annual_return,
@@ -13,15 +25,15 @@ def calculate_sip(monthly_investment, annual_return, years):
         "total_invested"     : round(total_invested),
         "future_value"       : round(future_value),
         "total_returns"      : round(total_returns),
-        "wealth_gained"      : round((total_returns / total_invested) * 100, 2),
-        "monthly_at_maturity": round(future_value / (years * 12))
+        "wealth_gained"      : round((total_returns / total_invested) * 100, 2) if total_invested else 0.0,
+        "monthly_at_maturity": round(future_value / (years * 12)) if years else 0
     }
 
 def calculate_goal_sip(target_amount, annual_return, years):
-    r = annual_return / 12 / 100
-    n = years * 12
-    monthly = target_amount / ((((1 + r) ** n - 1) / r) * (1 + r))
-    return round(monthly)
+    factor = _sip_factor(annual_return or 0, max(0, years or 0))
+    if factor <= 0 or not target_amount or target_amount <= 0:
+        return 0
+    return round(target_amount / factor)
 
 def get_sip_suggestions(monthly_investment, years):
     suggestions = []

@@ -64,7 +64,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report"):        # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -268,6 +268,29 @@ class ProfileApiTest(ApiTestCase):
         self.assertEqual(self.client.get("/watchlist", headers=self.h).json()["watchlist"], [])
         too_many = {"watchlist": [{"symbol": f"S{i}"} for i in range(51)]}
         self.assertEqual(self.client.put("/watchlist", headers=self.h, json=too_many).status_code, 422)
+
+
+class NoAiKeyTest(ApiTestCase):
+    """Without GROQ_API_KEY the app works; AI features say they are off."""
+    def setUp(self):
+        super().setUp()
+        import ai_client
+        for target in (mock.patch.object(ai_client, "client", None), mock.patch.object(main, "client", None)):
+            target.start(); self.addCleanup(target.stop)
+
+    def test_chat_says_ai_is_off(self):
+        reg = self.register(f"n{id(self)}@example.com")
+        r = self.client.post("/chat", headers={"Authorization": f"Bearer {reg['token']}"}, json={"message": "hi"})
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("GROQ_API_KEY", r.json()["detail"])
+
+    def test_market_data_still_works(self):
+        a = self.client.get("/analyze/TCS.NS").json()
+        self.assertEqual((a["data"]["current_price"], a["verdict"]), (3400.0, None))
+        self.assertIn("GROQ_API_KEY", a["report"])
+        c = self.client.get("/compare", params={"sym1": "TCS.NS", "sym2": "USD/INR"}).json()
+        self.assertIsNone(c["winner"])
+        self.assertEqual(self.client.post("/tax", json={"annual_salary": 1e6}).status_code, 200)
 
 
 class StartupSafetyTest(unittest.TestCase):

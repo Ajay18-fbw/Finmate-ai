@@ -19,14 +19,13 @@ from auth import (
     create_token, get_current_user,
     load_user_profile, save_user_profile, normalize_goal
 )
-from groq import Groq
+from ai_client import client, require_client, AINotConfigured, AI_OFF_MESSAGE
 import yfinance as yf
-import logging, os, math
+import logging, math
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("finmate")
 
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 
 def server_error(message: str) -> HTTPException:
@@ -275,7 +274,10 @@ def analyze_stock(query: str, trading_style: str = "swing"):
         if not data:
             raise HTTPException(status_code=404, detail="Stock not found")
         data            = clean_data(data)
-        verdict, report = extract_verdict(generate_report(data, trading_style=trading_style))
+        try:
+            verdict, report = extract_verdict(generate_report(data, trading_style=trading_style))
+        except AINotConfigured:
+            verdict, report = None, AI_OFF_MESSAGE
         mkt_status      = get_market_status(data.get("asset_type", "stock"), symbol)
         data["market_status"] = mkt_status
         return {
@@ -335,7 +337,7 @@ RULES:
         msgs = [{"role": "system", "content": system_prompt}]
         msgs.extend(profile["conversation"][-12:])
         msgs.append({"role": "user", "content": req.message})
-        response = client.chat.completions.create(
+        response = require_client().chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=msgs, max_tokens=520, temperature=0.65
         )
@@ -344,6 +346,8 @@ RULES:
         profile["conversation"].append({"role": "assistant", "content": reply})
         save_user_profile(current_user["user_id"], profile)
         return {"success": True, "reply": reply}
+    except AINotConfigured:
+        raise HTTPException(status_code=503, detail=AI_OFF_MESSAGE)
     except Exception:
         raise server_error("Chat is unavailable right now. Please try again.")
 
@@ -566,7 +570,7 @@ def get_news(symbol: str):
                     "SENTIMENT: Positive\n"
                     "SUMMARY: 1 line English summary for investors (max 15 words)"
                 )
-                resp = client.chat.completions.create(
+                resp = require_client().chat.completions.create(
                     model="llama-3.3-70b-versatile",
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=80, temperature=0.4
@@ -615,6 +619,9 @@ def compare_stocks(sym1: str, sym2: str):
             "Write comparison in ENGLISH ONLY (max 100 words). "
             "Last line must be exactly: WINNER: [company name]"
         )
+        if client is None:
+            return {"success": True, "sym1": results[sym1], "sym2": results[sym2],
+                    "verdict": AI_OFF_MESSAGE, "winner": None}
         resp    = client.chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[{"role": "user", "content": prompt}],

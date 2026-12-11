@@ -9,10 +9,10 @@ const TAX_YEAR_LABEL = "Tax year 2026-27"
 
 // ─── Auth helpers ─────────────────────────────────────────────────
 const getToken  = ()    => { try { return localStorage.getItem("fm-token") }  catch { return null } }
-const setToken  = (t)   => { try { localStorage.setItem("fm-token", t) }      catch {} }
-const clearAuth = ()    => { try { localStorage.removeItem("fm-token"); localStorage.removeItem("fm-user") } catch {} }
+const setToken  = (t)   => { try { localStorage.setItem("fm-token", t) }      catch { /* best effort: ignore */ } }
+const clearAuth = ()    => { try { localStorage.removeItem("fm-token"); localStorage.removeItem("fm-user") } catch { /* best effort: ignore */ } }
 const getUser   = ()    => { try { return JSON.parse(localStorage.getItem("fm-user") || "null") } catch { return null } }
-const setUser   = (u)   => { try { localStorage.setItem("fm-user", JSON.stringify(u)) } catch {} }
+const setUser   = (u)   => { try { localStorage.setItem("fm-user", JSON.stringify(u)) } catch { /* best effort: ignore */ } }
 // /auth/login returns {id}, /auth/me returns {user_id}
 const userId    = (u)   => (u ? (u.id ?? u.user_id) : undefined)
 
@@ -33,12 +33,12 @@ const readLegacyPrefs = (uid) => {
       const raw = localStorage.getItem(prefKey(base, uid)) ?? localStorage.getItem(base)
       if (raw !== null) found[field] = parsePref(raw)
     }
-  } catch {}
+  } catch { /* best effort: ignore */ }
   return found
 }
 // Called only once the account has them, so a failed upload loses nothing.
 const clearLegacyPrefs = (uid) => {
-  try { for (const base of Object.values(LEGACY_PREFS)) { localStorage.removeItem(prefKey(base, uid)); localStorage.removeItem(base) } } catch {}
+  try { for (const base of Object.values(LEGACY_PREFS)) { localStorage.removeItem(prefKey(base, uid)); localStorage.removeItem(base) } } catch { /* best effort: ignore */ }
 }
 // What to copy to the account: only where the account still has its default.
 const legacyPatch = (local, profile) => {
@@ -51,7 +51,7 @@ const legacyPatch = (local, profile) => {
 // "Skip for now" on the setup wizard is remembered per user in this browser.
 const onboardingKey = (uid) => `fm-onboarding-skipped:${uid}`
 const isOnboardingSkipped = (uid) => { try { return localStorage.getItem(onboardingKey(uid)) === "1" } catch { return false } }
-const skipOnboarding = (uid) => { try { localStorage.setItem(onboardingKey(uid), "1") } catch {} }
+const skipOnboarding = (uid) => { try { localStorage.setItem(onboardingKey(uid), "1") } catch { /* best effort: ignore */ } }
 
 const EMPTY_LIST = []
 const WELCOME_MESSAGE = {
@@ -549,14 +549,10 @@ function AuthScreen({ onAuth, T }) {
           )}
         </div>
 
-        {/* Dark mode toggle on auth screen */}
         <div style={{ textAlign: "center", marginTop: 20 }}>
-          <button onClick={() => {
-            const isDark = document.body.style.background === THEMES.dark.bgSub
-            // handled by parent via prop — just visual hint here
-          }} style={{ fontSize: 12, color: T.textTer, background: "none", border: "none", cursor: "pointer" }}>
+          <div style={{ fontSize: 12, color: T.textTer }}>
             Powered by LLaMA 3.3 70B · Data via Yahoo Finance
-          </button>
+          </div>
         </div>
       </div>
     </div>
@@ -581,7 +577,7 @@ function MarketTicker({ T }) {
   const [stocks, setStocks] = useState([])
   const [paused, setPaused] = useState(false)
   useEffect(() => {
-    const go = async () => { try { const r = await axios.get(`${API}/ticker`); setStocks(r.data.data) } catch {} }
+    const go = async () => { try { const r = await axios.get(`${API}/ticker`); setStocks(r.data.data) } catch { /* best effort: ignore */ } }
     go(); const iv = setInterval(go, 60000); return () => clearInterval(iv)
   }, [])
   if (!stocks.length) return <div style={{ fontSize: 11, color: T.textSub }}>Loading market data...</div>
@@ -700,7 +696,7 @@ function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
 
         {step === 1 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-            {RISK_CHOICES.map(r => <ChoiceCard key={r.key} selected={risk === r.key} onClick={() => setRisk(r.key)} {...r} T={T} />)}
+            {RISK_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} selected={risk === key} onClick={() => setRisk(key)} {...c} T={T} />)}
           </div>
         )}
 
@@ -708,7 +704,7 @@ function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
           <>
             <p style={{ fontSize: 13, color: T.textSub, marginBottom: 12 }}>Stock reports are written for this holding period.</p>
             <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              {STYLE_CHOICES.map(s => <ChoiceCard key={s.key} selected={style === s.key} onClick={() => setStyle(s.key)} {...s} T={T} />)}
+              {STYLE_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} selected={style === key} onClick={() => setStyle(key)} {...c} T={T} />)}
             </div>
           </>
         )}
@@ -1403,7 +1399,7 @@ function WatchlistSection({ watchlist, setWatchlist, analyzeStock, setTab, T }) 
         const map = {}
         r.data.data.forEach(d => { map[d.symbol] = d })
         setPrices(map)
-      } catch {} finally { setLoading(false) }
+      } catch { /* best effort: ignore */ } finally { setLoading(false) }
     }
     fetchPrices()
     const iv = setInterval(fetchPrices, 60000)
@@ -1615,19 +1611,21 @@ function ComparePage({ T, analyzeStock, setTab }) {
 
   // Autocomplete for sym1
   useEffect(() => {
-    if (sym1.length < 2) { setSug1([]); return }
+    const short = sym1.length < 2
     const t = setTimeout(async () => {
-      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym1)}`); setSug1(r.data.results.slice(0,5)) } catch {}
-    }, 300)
+      if (short) { setSug1([]); return }
+      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym1)}`); setSug1(r.data.results.slice(0,5)) } catch { /* best effort: ignore */ }
+    }, short ? 0 : 300)
     return () => clearTimeout(t)
   }, [sym1])
 
   // Autocomplete for sym2
   useEffect(() => {
-    if (sym2.length < 2) { setSug2([]); return }
+    const short = sym2.length < 2
     const t = setTimeout(async () => {
-      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym2)}`); setSug2(r.data.results.slice(0,5)) } catch {}
-    }, 300)
+      if (short) { setSug2([]); return }
+      try { const r = await axios.get(`${API}/search/${encodeURIComponent(sym2)}`); setSug2(r.data.results.slice(0,5)) } catch { /* best effort: ignore */ }
+    }, short ? 0 : 300)
     return () => clearTimeout(t)
   }, [sym2])
 
@@ -2290,7 +2288,7 @@ function ScreenerPage({ T, analyzeStock, setTab }) {
           {results.length > 0 && (
             <div className="fade-up">
               <div style={{ fontSize: 12, color: T.textSub, marginBottom: 10 }}>
-                <strong style={{ color: T.accent }}>{results.length}</strong> assets matched · sorted by 1Y return
+                <strong style={{ color: T.accent }}>{results.length}</strong> of {screened} assets matched · sorted by 1Y return
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {results.map((r, i) => {
@@ -2372,12 +2370,11 @@ function ScreenerPage({ T, analyzeStock, setTab }) {
 export default function App() {
   // ── Auth state ──
   const [authUser, setAuthUser] = useState(() => getUser())
-  const [authChecked, setAuthChecked] = useState(false)
+  const [authChecked, setAuthChecked] = useState(() => !getToken())   // nothing to verify without a token
 
   // Verify token on mount
   useEffect(() => {
-    const token = getToken()
-    if (!token) { setAuthChecked(true); return }
+    if (!getToken()) return
     axios.get(`${API}/auth/me`)
       .then(r => {
         const u = { id: userId(r.data.user), name: r.data.user.name, email: r.data.user.email }
@@ -2400,7 +2397,7 @@ export default function App() {
   useEffect(() => {
     document.body.style.background = T.bgSub
     document.body.style.color = T.text
-    try { localStorage.setItem("fm-dark", darkMode) } catch {}
+    try { localStorage.setItem("fm-dark", darkMode) } catch { /* best effort: ignore */ }
   }, [darkMode, T])
 
   // Account profile from the server: the one source for salary, expenses, goals,
@@ -2528,10 +2525,11 @@ export default function App() {
   const skipSuggestRef = useRef(false)
   useEffect(() => {
     if (skipSuggestRef.current) { skipSuggestRef.current = false; return }
-    if (symbol.length < 2) { setSuggestions([]); return }
+    const short = symbol.length < 2
     const t = setTimeout(async () => {
+      if (short) { setSuggestions([]); return }
       try { const r = await axios.get(`${API}/search/${encodeURIComponent(symbol)}`); setSuggestions(r.data.results) } catch { setSuggestions([]) }
-    }, 300)
+    }, short ? 0 : 300)
     return () => clearTimeout(t)
   }, [symbol])
 
@@ -2566,8 +2564,9 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         extra_context : stockContext,
       })
       setMessages(p => [...p, { role: "bot", text: r.data.reply }])
-    } catch {
-      setMessages(p => [...p, { role: "bot", text: "Server se connection nahi ho pa raha. Backend check karo." }])
+    } catch (err) {
+      const detail = err.response?.status === 503 && err.response.data?.detail
+      setMessages(p => [...p, { role: "bot", text: detail ? `⚠️ ${detail}` : "Server se connection nahi ho pa raha. Backend check karo." }])
     } finally { setChatLoading(false) }
   }
 

@@ -11,3 +11,4 @@ pandas
 numpy
 pydantic
 psycopg2-binary
+pytz

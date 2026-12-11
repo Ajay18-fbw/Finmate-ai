@@ -5,3 +5,4 @@ venv/
 user_memory.json
 finmate.db
 *.db
+desktop.ini

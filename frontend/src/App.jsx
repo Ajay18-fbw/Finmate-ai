@@ -20,26 +20,50 @@ const userId    = (u)   => (u ? (u.id ?? u.user_id) : undefined)
 // (chat, last stock, watchlist) carries over to the next person.
 const logout = () => { clearAuth(); window.location.reload() }
 
-// Per-user preferences are stored as "<key>:<userId>", so a second person on
-// the same browser never sees the first person's watchlist or risk profile.
+// The account (server) is the one source for watchlist, risk profile and trading
+// style. Older versions kept them in this browser as "<key>:<userId>" (or plain
+// "<key>"); readLegacyPrefs reads those so they can be moved to the account once.
 const prefKey = (base, uid) => `${base}:${uid}`
 const parsePref = (raw) => { try { return JSON.parse(raw) } catch { return raw } } // old values were plain strings
-const readPref = (base, uid, fallback) => {
-  if (uid === undefined) return fallback
+const LEGACY_PREFS = { watchlist: "fm-watchlist", risk_profile: "fm-risk", trading_style: "fm-trading-style" }
+const readLegacyPrefs = (uid) => {
+  const found = {}
   try {
-    let raw = localStorage.getItem(prefKey(base, uid))
-    if (raw === null) {
-      // one-time move of data saved before per-user keys existed
-      raw = localStorage.getItem(base)
-      if (raw !== null) { localStorage.setItem(prefKey(base, uid), raw); localStorage.removeItem(base) }
+    for (const [field, base] of Object.entries(LEGACY_PREFS)) {
+      const raw = localStorage.getItem(prefKey(base, uid)) ?? localStorage.getItem(base)
+      if (raw !== null) found[field] = parsePref(raw)
     }
-    return raw === null ? fallback : parsePref(raw)
-  } catch { return fallback }
+  } catch {}
+  return found
 }
-const writePref = (base, uid, value) => {
-  if (uid === undefined) return
-  try { localStorage.setItem(prefKey(base, uid), JSON.stringify(value)) } catch {}
+// Called only once the account has them, so a failed upload loses nothing.
+const clearLegacyPrefs = (uid) => {
+  try { for (const base of Object.values(LEGACY_PREFS)) { localStorage.removeItem(prefKey(base, uid)); localStorage.removeItem(base) } } catch {}
 }
+// What to copy to the account: only where the account still has its default.
+const legacyPatch = (local, profile) => {
+  const patch = {}
+  if (["conservative", "aggressive"].includes(local.risk_profile) && profile.risk_profile === "moderate") patch.risk_profile = local.risk_profile
+  if (["intraday", "positional", "longterm"].includes(local.trading_style) && profile.trading_style === "swing") patch.trading_style = local.trading_style
+  return patch
+}
+
+// "Skip for now" on the setup wizard is remembered per user in this browser.
+const onboardingKey = (uid) => `fm-onboarding-skipped:${uid}`
+const isOnboardingSkipped = (uid) => { try { return localStorage.getItem(onboardingKey(uid)) === "1" } catch { return false } }
+const skipOnboarding = (uid) => { try { localStorage.setItem(onboardingKey(uid), "1") } catch {} }
+
+const EMPTY_LIST = []
+const WELCOME_MESSAGE = {
+  role: "bot",
+  text: "Namaste! 💰 Main FinMate AI hun — aapka personal CA, broker, aur financial advisor.\n\nMujhe batao:\n• Koi stock analyze karna hai?\n• Tax planning chahiye?\n• SIP ya investment advice?\n\nMain specific numbers ke saath advice dunga — sirf theory nahi."
+}
+// Saved conversation ({role: user|assistant, content}) -> chat bubbles
+const historyToMessages = (conversation) => [
+  WELCOME_MESSAGE,
+  ...(conversation || []).map(m => ({ role: m.role === "assistant" ? "bot" : "user", text: m.content })),
+]
+const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`
 
 // Axios auth interceptor — auto-attach token to every request
 axios.interceptors.request.use(cfg => {
@@ -579,45 +603,155 @@ function MarketTicker({ T }) {
   )
 }
 
-// ─── RISK PROFILE MODAL ───────────────────────────────────────────
-function RiskModal({ onSave, T }) {
-  const [selected, setSelected] = useState(null)
-  const profiles = [
-    { key: "conservative", icon: "🛡️", label: "Conservative", desc: "Capital protection first. FD, PPF, debt funds. Low risk, steady returns." },
-    { key: "moderate",     icon: "⚖️", label: "Moderate",     desc: "Balanced approach. Mix of equity + debt. Medium risk, medium returns." },
-    { key: "aggressive",   icon: "🚀", label: "Aggressive",   desc: "Maximum growth. Direct stocks, small-cap, crypto. High risk, high reward." },
-  ]
+// ─── SETUP WIZARD (first login) ───────────────────────────────────
+// Asks for the numbers the AI needs, so advice uses the user's real income,
+// expenses, risk appetite and goals instead of guesses.
+const RISK_CHOICES = [
+  { key: "conservative", icon: "🛡️", label: "Conservative", desc: "Capital protection first. FD, PPF, debt funds." },
+  { key: "moderate",     icon: "⚖️", label: "Moderate",     desc: "Balanced mix of equity and debt." },
+  { key: "aggressive",   icon: "🚀", label: "Aggressive",   desc: "Maximum growth. Stocks, small-cap. High risk." },
+]
+const STYLE_CHOICES = [
+  { key: "intraday",   icon: "⚡", label: "Intraday",   desc: "Same day" },
+  { key: "swing",      icon: "🔄", label: "Swing",      desc: "2–10 days" },
+  { key: "positional", icon: "📅", label: "Positional", desc: "Weeks to months" },
+  { key: "longterm",   icon: "🌱", label: "Long-term",  desc: "1+ year" },
+]
+
+function ChoiceCard({ selected, onClick, icon, label, desc, T }) {
+  return (
+    <div onClick={onClick}
+      style={{ padding: "12px 14px", borderRadius: 10, cursor: "pointer", border: `2px solid ${selected ? T.accent : T.border}`, background: selected ? T.accentBg : T.bgSub, transition: "all 0.15s", display: "flex", alignItems: "flex-start", gap: 10 }}>
+      <span style={{ fontSize: 20 }}>{icon}</span>
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: selected ? T.accent : T.text, marginBottom: 2 }}>{label}</div>
+        <div style={{ fontSize: 12, color: T.textSub, lineHeight: 1.5 }}>{desc}</div>
+      </div>
+    </div>
+  )
+}
+
+function NumberField({ label, value, onChange, placeholder, T }) {
+  return (
+    <div>
+      <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{label}</label>
+      <input type="number" min="0" inputMode="numeric" value={value} placeholder={placeholder}
+        onChange={e => onChange(e.target.value)}
+        style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }} />
+    </div>
+  )
+}
+
+function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
+  const [step, setStep]       = useState(0)
+  const [salary, setSalary]   = useState(initial.salary ? String(initial.salary) : "")
+  const [expenses, setExp]    = useState(initial.expenses ? String(initial.expenses) : "")
+  const [risk, setRisk]       = useState(initial.risk_profile || "moderate")
+  const [style, setStyle]     = useState(initial.trading_style || "swing")
+  const [goalName, setGName]  = useState("")
+  const [goalAmt, setGAmt]    = useState("")
+  const [goalYear, setGYear]  = useState(String(new Date().getFullYear() + 5))
+  const [saving, setSaving]   = useState(false)
+  const [error, setError]     = useState("")
+
+  const salaryNum = parseInt(salary) || 0
+  const expNum    = parseInt(expenses) || 0
+  const titles = ["Your monthly money", "Your risk appetite", "How you invest in stocks", "Your first goal (optional)"]
+  const canNext = step !== 0 || salaryNum > 0
+
+  const finish = async (withGoal) => {
+    setSaving(true); setError("")
+    const goal = withGoal && goalName.trim() && parseFloat(goalAmt) > 0
+      ? { name: goalName.trim(), target_amount: parseFloat(goalAmt), target_year: parseInt(goalYear) || null, saved_amount: 0 }
+      : null
+    try {
+      await onFinish({ salary: salaryNum, expenses: expNum, risk_profile: risk, trading_style: style }, goal)
+    } catch {
+      setError("Couldn't save. Check your connection and try again.")
+      setSaving(false)
+    }
+  }
+
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div className="scale-in" style={{ background: T.bg, border: `1px solid ${T.borderEm}`, borderRadius: 16, padding: 28, maxWidth: 480, width: "100%" }}>
-        <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <div style={{ fontSize: 32, marginBottom: 10 }}>📋</div>
-          <div style={{ fontSize: 18, fontWeight: 600, color: T.text, marginBottom: 6 }}>Risk Profile Setup</div>
-          <div style={{ fontSize: 13, color: T.textSub, lineHeight: 1.6 }}>What is your investment risk tolerance? This helps us give you better personalized advice.</div>
+      <div className="scale-in" style={{ background: T.bg, border: `1px solid ${T.borderEm}`, borderRadius: 16, padding: 26, maxWidth: 500, width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", gap: 6, marginBottom: 18 }}>
+          {titles.map((_, i) => <div key={i} style={{ flex: 1, height: 4, borderRadius: 4, background: i <= step ? T.accent : T.bgTer }} />)}
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
-          {profiles.map(p => (
-            <div key={p.key} onClick={() => setSelected(p.key)}
-              style={{
-                padding: "14px 16px", borderRadius: 10, cursor: "pointer",
-                border: `2px solid ${selected === p.key ? T.accent : T.border}`,
-                background: selected === p.key ? T.accentBg : T.bgSub,
-                transition: "all 0.15s", display: "flex", alignItems: "flex-start", gap: 12
-              }}>
-              <span style={{ fontSize: 22 }}>{p.icon}</span>
+        <div style={{ fontSize: 11, color: T.textTer, marginBottom: 4 }}>Step {step + 1} of {titles.length}</div>
+        <div style={{ fontSize: 18, fontWeight: 600, color: T.text, marginBottom: 6 }}>{step === 0 ? `Welcome, ${name || "there"} 👋` : titles[step]}</div>
+
+        {step === 0 && (
+          <>
+            <p style={{ fontSize: 13, color: T.textSub, lineHeight: 1.6, marginBottom: 16 }}>
+              FinMate gives advice using your real numbers. This takes under a minute, and you can change anything later on the Profile page.
+            </p>
+            <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 10 }}>
+              <NumberField label="Monthly take-home income (₹)" value={salary} onChange={setSalary} placeholder="e.g. 60000" T={T} />
+              <NumberField label="Monthly expenses (₹)" value={expenses} onChange={setExp} placeholder="e.g. 35000" T={T} />
+            </div>
+            {salaryNum > 0 && (
+              <div style={{ fontSize: 12, color: salaryNum >= expNum ? T.green : T.red, marginBottom: 6 }}>
+                {salaryNum >= expNum ? `You can save about ${inr(salaryNum - expNum)} a month.` : "Expenses are higher than income — FinMate can help with that."}
+              </div>
+            )}
+          </>
+        )}
+
+        {step === 1 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+            {RISK_CHOICES.map(r => <ChoiceCard key={r.key} selected={risk === r.key} onClick={() => setRisk(r.key)} {...r} T={T} />)}
+          </div>
+        )}
+
+        {step === 2 && (
+          <>
+            <p style={{ fontSize: 13, color: T.textSub, marginBottom: 12 }}>Stock reports are written for this holding period.</p>
+            <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {STYLE_CHOICES.map(s => <ChoiceCard key={s.key} selected={style === s.key} onClick={() => setStyle(s.key)} {...s} T={T} />)}
+            </div>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <p style={{ fontSize: 13, color: T.textSub, marginBottom: 12 }}>A house, a car, an emergency fund, retirement… FinMate will tell you how much to save each month.</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: selected === p.key ? T.accent : T.text, marginBottom: 3 }}>{p.label}</div>
-                <div style={{ fontSize: 12, color: T.textSub, lineHeight: 1.5 }}>{p.desc}</div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>Goal</label>
+                <input value={goalName} onChange={e => setGName(e.target.value)} placeholder="e.g. Emergency fund" maxLength={80}
+                  style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }} />
+              </div>
+              <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                <NumberField label="Amount needed (₹)" value={goalAmt} onChange={setGAmt} placeholder="e.g. 300000" T={T} />
+                <NumberField label="By year" value={goalYear} onChange={setGYear} placeholder="e.g. 2030" T={T} />
               </div>
             </div>
-          ))}
+          </>
+        )}
+
+        {error && <div style={{ fontSize: 12, color: T.red, marginTop: 12 }}>{error}</div>}
+
+        <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
+          {step > 0 && (
+            <button onClick={() => setStep(step - 1)} disabled={saving}
+              style={{ padding: "11px 18px", border: `1px solid ${T.borderEm}`, borderRadius: 10, fontSize: 13, color: T.text, background: T.bg }}>
+              ← Back
+            </button>
+          )}
+          {step < titles.length - 1 ? (
+            <Btn onClick={() => canNext && setStep(step + 1)} full T={T} style={{ padding: 11, borderRadius: 10, opacity: canNext ? 1 : 0.5 }}>
+              {canNext ? "Next →" : "Enter your monthly income"}
+            </Btn>
+          ) : (
+            <Btn onClick={() => finish(true)} loading={saving} full T={T} style={{ padding: 11, borderRadius: 10 }}>
+              {goalName.trim() ? "Save goal & finish ✓" : "Finish ✓"}
+            </Btn>
+          )}
         </div>
-        <Btn onClick={() => selected && onSave(selected)} full T={T} style={{ padding: 12, borderRadius: 10, opacity: selected ? 1 : 0.5 }}>
-          {selected ? `Set Risk Profile: ${profiles.find(p => p.key === selected)?.label}` : "Select a profile to continue"}
-        </Btn>
-        <div style={{ textAlign: "center", marginTop: 10 }}>
-          <button onClick={() => onSave("moderate")} style={{ fontSize: 12, color: T.textTer, textDecoration: "underline", background: "none", border: "none", cursor: "pointer" }}>
-            Skip for now (defaults to Moderate)
+        <div style={{ textAlign: "center", marginTop: 12 }}>
+          <button onClick={onSkip} disabled={saving} style={{ fontSize: 12, color: T.textTer, textDecoration: "underline", background: "none", border: "none", cursor: "pointer" }}>
+            Skip for now — set this up later in Profile
           </button>
         </div>
       </div>
@@ -694,8 +828,17 @@ function HomePage({ setTab, setInput, chatInputRef, T, watchlist, setWatchlist, 
 }
 
 // ─── CHAT PAGE — CA + BROKER LEVEL ───────────────────────────────
-function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef, chatInputRef, lastStockData, riskProfile, T }) {
+function ChatPage({ messages, input, setInput, loading, sendMessage, onClearChat, chatEndRef, chatInputRef, lastStockData, riskProfile, T }) {
   const [rows, setRows] = useState(1)
+  const [clearing, setClearing] = useState(false)
+  const hasHistory = messages.length > 1
+
+  const clearChat = async () => {
+    if (!window.confirm("Clear this conversation? FinMate will also forget it.")) return
+    setClearing(true)
+    try { await onClearChat() } catch { window.alert("Couldn't clear the chat. Please try again.") }
+    finally { setClearing(false) }
+  }
 
   // Context chips based on last analyzed stock
   const stockCtxChips = lastStockData ? [
@@ -704,7 +847,7 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef,
     `Stop loss kahan rakhu?`,
   ] : []
 
-  const generalChips = ["Calculate my SIP", "Compare tax regimes", "How to rebalance portfolio?", "Best ELSS funds 2024"]
+  const generalChips = ["Am I saving enough for my goals?", "Compare tax regimes for me", "How to rebalance portfolio?", "How much emergency fund do I need?"]
   const chips = [...stockCtxChips, ...generalChips].slice(0, 5)
 
   const handleKey = e => {
@@ -726,12 +869,22 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef,
             </div>
           </div>
         </div>
-        {lastStockData && (
-          <div style={{ fontSize: 11, color: T.textSub, background: T.bgSub, border: `1px solid ${T.border}`, borderRadius: 8, padding: "5px 10px", display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ color: T.accent }}>📊</span>
-            Context: <strong style={{ color: T.text, marginLeft: 3 }}>{lastStockData.symbol}</strong>
-          </div>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {lastStockData && (
+            <div style={{ fontSize: 11, color: T.textSub, background: T.bgSub, border: `1px solid ${T.border}`, borderRadius: 8, padding: "5px 10px", display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ color: T.accent }}>📊</span>
+              Context: <strong style={{ color: T.text, marginLeft: 3 }}>{lastStockData.symbol}</strong>
+            </div>
+          )}
+          {hasHistory && (
+            <button onClick={clearChat} disabled={clearing || loading} title="Delete this conversation"
+              style={{ fontSize: 11, color: T.textSub, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = T.redBd; e.currentTarget.style.color = T.red }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
+              {clearing ? "Clearing…" : "🗑 Clear chat"}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Chips */}
@@ -805,6 +958,15 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, chatEndRef,
 }
 
 // ─── STOCKS PAGE ──────────────────────────────────────────────────
+// One click analyses a well-known symbol in each market.
+const QUICK_PICKS = {
+  India:       [["RELIANCE.NS", "Reliance"], ["TCS.NS", "TCS"], ["HDFCBANK.NS", "HDFC Bank"], ["INFY.NS", "Infosys"], ["SBIN.NS", "SBI"], ["ITC.NS", "ITC"]],
+  Indices:     [["^NSEI", "Nifty 50"], ["^BSESN", "Sensex"], ["^GSPC", "S&P 500"], ["^IXIC", "Nasdaq"]],
+  US:          [["AAPL", "Apple"], ["MSFT", "Microsoft"], ["NVDA", "NVIDIA"], ["GOOGL", "Alphabet"], ["AMZN", "Amazon"], ["TSLA", "Tesla"]],
+  Crypto:      [["BTC-USD", "Bitcoin"], ["ETH-USD", "Ethereum"], ["DOGE-USD", "Dogecoin"]],
+  Forex:       [["INR=X", "USD/INR"], ["EURUSD=X", "EUR/USD"], ["GBPUSD=X", "GBP/USD"], ["JPY=X", "USD/JPY"]],
+  Commodities: [["GC=F", "Gold"], ["SI=F", "Silver"], ["CL=F", "Crude oil"], ["NG=F", "Natural gas"]],
+}
 function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, stockLoading, stockError, analyzeStock, T, addToWatchlist, isWatched, tradingStyle, setTradingStyle }) {
   const verdict = getVerdict(stockData?.verdict)
   // When the typed text was matched by prefix or Yahoo search, say what we picked.
@@ -812,7 +974,8 @@ function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, st
     && String(stockData.searched || "").trim().toUpperCase() !== stockData.resolved.symbol.toUpperCase()
     ?`Showing ${stockData.resolved.name} (${stockData.resolved.symbol}) for “${stockData.searched}”`
     : null
-  const [activeCategory, setActiveCategory] = useState("All")
+  const [activeCategory, setActiveCategory] = useState("India")
+  const ms = stockData?.market_status
 
   const styleOptions = [
     { key: "intraday",   icon: "⚡", label: "Intraday",   desc: "Same day" },
@@ -862,12 +1025,23 @@ function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, st
         )}
       </div>
 
-      {/* Category pills */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
-        {["All", "India", "US", "Crypto", "Forex", "Commodities"].map(c => (
+      {/* Popular picks by market */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+        {Object.keys(QUICK_PICKS).map(c => (
           <button key={c} onClick={() => setActiveCategory(c)}
             style={{ padding: "5px 14px", borderRadius: 16, fontSize: 12, fontWeight: 500, border: `1px solid ${activeCategory === c ? T.accent : T.border}`, background: activeCategory === c ? T.accentBg : T.bg, color: activeCategory === c ? T.accent : T.textSub, transition: "all 0.15s" }}>
             {c}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 14, flexWrap: "wrap", alignItems: "center" }}>
+        <span style={{ fontSize: 11, color: T.textTer }}>Popular:</span>
+        {QUICK_PICKS[activeCategory].map(([sym, label]) => (
+          <button key={sym} onClick={() => analyzeStock(sym)} disabled={stockLoading} title={sym}
+            style={{ padding: "4px 11px", borderRadius: 14, fontSize: 12, border: `1px dashed ${T.borderEm}`, background: T.bg, color: T.text, cursor: "pointer" }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = T.accent; e.currentTarget.style.color = T.accent }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = T.borderEm; e.currentTarget.style.color = T.text }}>
+            {label}
           </button>
         ))}
       </div>
@@ -916,8 +1090,18 @@ function StocksPage({ symbol, setSymbol, suggestions, stockData, stockReport, st
           {/* Price card */}
           <Card T={T} style={{ marginBottom: 12, padding: 0, overflow: "hidden" }}>
             <div style={{ padding: "10px 16px", background: T.bgSub, borderBottom: `1px solid ${T.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-              <span style={{ fontSize: 11, color: T.textSub, fontWeight: 500 }}>
-                {stockData.symbol} · {stockData.sector !== "N/A" ? stockData.sector : "Global Market"}
+              <span style={{ fontSize: 11, color: T.textSub, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {stockData.symbol} · {stockData.sector && stockData.sector !== "N/A" ? stockData.sector : "Global Market"}
+                {ms && (
+                  <span title={ms.note} style={{ fontSize: 10, fontWeight: 600, padding: "2px 8px", borderRadius: 12, color: ms.is_open ? T.green : T.amber, background: ms.is_open ? T.greenBg : T.amberBg, border: `1px solid ${ms.is_open ? T.greenBd : T.amberBd}` }}>
+                    {ms.is_open ? "● Open" : "○ Closed"} · {ms.market} · {ms.data_note}
+                  </span>
+                )}
+                {stockData.fetched_at && (
+                  <span style={{ fontSize: 10, color: T.textTer }}>
+                    fetched {stockData.fetched_at.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
               </span>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button
@@ -1616,17 +1800,116 @@ function ComparePage({ T, analyzeStock, setTab }) {
 
 
 // ─── PROFILE PAGE ─────────────────────────────────────────────────
-function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTab }) {
-  const [profile, setProfile]       = useState(null)
-  const [loading, setLoading]       = useState(true)
+// Goals with progress and the monthly saving each needs (computed by the backend).
+function GoalsSection({ goals, onGoalsChange, T }) {
+  const blank = { name: "", target_amount: "", saved_amount: "", target_year: String(new Date().getFullYear() + 5) }
+  const [form, setForm]       = useState(blank)
+  const [editId, setEditId]   = useState(null)   // null = closed, "new" = adding, else goal id
+  const [busy, setBusy]       = useState(false)
+  const [error, setError]     = useState("")
+
+  const open = (g) => {
+    setError("")
+    if (!g) { setForm(blank); setEditId("new"); return }
+    setForm({ name: g.name, target_amount: String(g.target_amount || ""), saved_amount: String(g.saved_amount || ""), target_year: g.target_year ? String(g.target_year) : "" })
+    setEditId(g.id)
+  }
+  const call = async (fn) => {
+    setBusy(true); setError("")
+    try { const r = await fn(); onGoalsChange(r.data.goals); setEditId(null) }
+    catch (err) { setError(typeof err.response?.data?.detail === "string" ? err.response.data.detail : "Couldn't save the goal. Check the values and try again.") }
+    finally { setBusy(false) }
+  }
+  const save = () => {
+    const body = { name: form.name.trim(), target_amount: parseFloat(form.target_amount) || 0, saved_amount: parseFloat(form.saved_amount) || 0, target_year: parseInt(form.target_year) || null }
+    if (!body.name || body.target_amount <= 0) { setError("Give the goal a name and an amount."); return }
+    call(() => editId === "new" ? axios.post(`${API}/goals`, body) : axios.put(`${API}/goals/${encodeURIComponent(editId)}`, body))
+  }
+  const remove = (g) => {
+    if (!window.confirm(`Delete the goal “${g.name}”?`)) return
+    call(() => axios.delete(`${API}/goals/${encodeURIComponent(g.id)}`))
+  }
+  const input = (key, placeholder, type = "text") => (
+    <input type={type} min={type === "number" ? "0" : undefined} value={form[key]} placeholder={placeholder}
+      onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
+      style={{ width: "100%", padding: "9px 12px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }} />
+  )
+
+  return (
+    <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 14, padding: "18px 20px", marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <div style={{ fontSize: 11, fontWeight: 600, color: T.textTer, textTransform: "uppercase", letterSpacing: "1px" }}>Goals ({goals.length})</div>
+        {editId === null && (
+          <button onClick={() => open(null)} style={{ fontSize: 12, fontWeight: 500, color: T.accent, background: T.accentBg, border: `1px solid ${T.accent}33`, borderRadius: 8, padding: "5px 12px", cursor: "pointer" }}>
+            + Add goal
+          </button>
+        )}
+      </div>
+
+      {goals.length === 0 && editId === null && (
+        <div style={{ fontSize: 13, color: T.textSub, lineHeight: 1.6 }}>
+          No goals yet. Add one — an emergency fund, a house, a car — and FinMate will work out the monthly saving it needs.
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {goals.map(g => (
+          <div key={g.id} style={{ border: `1px solid ${T.border}`, borderRadius: 10, padding: "12px 14px", background: T.bgSub }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+              <div style={{ fontSize: 14, fontWeight: 600, color: T.text }}>🎯 {g.name}</div>
+              <div style={{ fontSize: 12, color: T.textSub, fontFamily: T.mono }}>
+                {inr(g.saved_amount)} / {inr(g.target_amount)}{g.target_year ? ` · by ${g.target_year}` : ""}
+              </div>
+            </div>
+            <div style={{ height: 6, borderRadius: 6, background: T.bgTer, margin: "8px 0", overflow: "hidden" }}>
+              <div style={{ width: `${g.progress_pct || 0}%`, height: "100%", background: T.green, transition: "width 0.3s" }} />
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <div style={{ fontSize: 12, color: T.textSub }}>
+                {g.progress_pct >= 100 ? "✅ Reached!"
+                  : g.monthly_needed ? <>Save about <strong style={{ color: T.text }}>{inr(g.monthly_needed)}/month</strong> <span style={{ color: T.textTer }}>(assumes {g.assumed_return}% a year)</span></>
+                  : g.years_left !== null && g.years_left <= 0 ? "Target year has passed — update it to get a monthly plan."
+                  : "Add a target year to get a monthly plan."}
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button onClick={() => open(g)} disabled={busy} style={{ fontSize: 11, color: T.textSub, background: "none", border: `1px solid ${T.border}`, borderRadius: 6, padding: "3px 9px", cursor: "pointer" }}>Edit</button>
+                <button onClick={() => remove(g)} disabled={busy} style={{ fontSize: 11, color: T.red, background: "none", border: `1px solid ${T.redBd}`, borderRadius: 6, padding: "3px 9px", cursor: "pointer" }}>Delete</button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {editId !== null && (
+        <div className="fade-in" style={{ marginTop: 12, border: `1px solid ${T.accent}55`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>{editId === "new" ? "New goal" : "Edit goal"}</div>
+          {input("name", "Goal name, e.g. Emergency fund")}
+          <div className="three-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            {input("target_amount", "Amount needed ₹", "number")}
+            {input("saved_amount", "Saved so far ₹", "number")}
+            {input("target_year", "By year", "number")}
+          </div>
+          {error && <div style={{ fontSize: 12, color: T.red }}>{error}</div>}
+          <div style={{ display: "flex", gap: 8 }}>
+            <Btn onClick={save} loading={busy} T={T} style={{ padding: "8px 16px" }}>Save goal</Btn>
+            <button onClick={() => setEditId(null)} disabled={busy} style={{ fontSize: 12, color: T.textSub, background: "none", border: "none", cursor: "pointer" }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {error && editId === null && <div style={{ fontSize: 12, color: T.red, marginTop: 10 }}>{error}</div>}
+    </div>
+  )
+}
+
+function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, onRerunSetup, messageCount, T, watchlist, analyzeStock, setTab }) {
   const [saving, setSaving]         = useState(false)
   const [saveMsg, setSaveMsg]       = useState("")
 
-  // Editable fields
-  const [salary, setSalary]         = useState(0)
-  const [expenses, setExpenses]     = useState(0)
-  const [risk, setRisk]             = useState("moderate")
-  const [style, setStyle]           = useState("swing")
+  // Editable fields (start from the saved account profile)
+  const [salary, setSalary]         = useState(profile.salary || 0)
+  const [expenses, setExpenses]     = useState(profile.expenses || 0)
+  const [risk, setRisk]             = useState(profile.risk_profile || "moderate")
+  const [style, setStyle]           = useState(profile.trading_style || "swing")
 
   // Password change
   const [showPwSection, setShowPw]  = useState(false)
@@ -1635,29 +1918,10 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
   const [pwMsg, setPwMsg]           = useState("")
   const [pwLoading, setPwLoading]   = useState(false)
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const r = await axios.get(`${API}/auth/me`)
-        const p = r.data.profile
-        setProfile(p)
-        setSalary(p.salary   || 0)
-        setExpenses(p.expenses || 0)
-        setRisk(p.risk_profile  || "moderate")
-        setStyle(p.trading_style || "swing")
-      } catch {} finally { setLoading(false) }
-    }
-    fetchProfile()
-  }, [])
-
   const saveProfile = async () => {
     setSaving(true); setSaveMsg("")
     try {
-      await axios.post(`${API}/auth/update-profile`, {
-        salary, expenses,
-        risk_profile  : risk,
-        trading_style : style,
-      })
+      await onSaveProfile({ salary, expenses, risk_profile: risk, trading_style: style })
       setSaveMsg("✅ Profile saved successfully!")
       setTimeout(() => setSaveMsg(""), 3000)
     } catch { setSaveMsg("❌ Save failed. Please try again.") }
@@ -1691,14 +1955,6 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
     { key: "longterm",    icon: "🌱", label: "Long-term",   desc: "1+ year investment" },
   ]
 
-  if (loading) return (
-    <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
-      {[120, 80, 200, 160].map((h, i) => (
-        <div key={i} style={{ height: h, background: `linear-gradient(90deg, ${T.skeletonA} 25%, ${T.skeletonB} 50%, ${T.skeletonA} 75%)`, backgroundSize: "600px 100%", animation: "shimmer 1.4s ease infinite", borderRadius: 12, marginBottom: 12 }} />
-      ))}
-    </div>
-  )
-
   return (
     <div className="fade-in" style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
 
@@ -1728,8 +1984,8 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginBottom: 14 }}>
         {[
           { icon: "⭐", label: "Watchlist",    value: watchlist.length + " stocks" },
-          { icon: "💬", label: "Conversations", value: (profile?.conversation?.length || 0) + " messages" },
-          { icon: "🎯", label: "Goals",         value: (profile?.goals?.length || 0) + " set" },
+          { icon: "💬", label: "Conversations", value: messageCount + " messages" },
+          { icon: "🎯", label: "Goals",         value: (profile.goals?.length || 0) + " set" },
         ].map((s, i) => (
           <div key={i} style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 12, padding: "14px 16px", textAlign: "center" }}>
             <div style={{ fontSize: 22, marginBottom: 6 }}>{s.icon}</div>
@@ -1763,7 +2019,13 @@ function ProfilePage({ authUser, T, setWatchlist, watchlist, analyzeStock, setTa
             {salary - expenses < 0 && " — expenses exceed salary!"}
           </div>
         )}
+        <button onClick={onRerunSetup} style={{ marginTop: 12, fontSize: 12, color: T.accent, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}>
+          Run the setup wizard again
+        </button>
       </div>
+
+      {/* ── Goals ── */}
+      <GoalsSection goals={profile.goals || EMPTY_LIST} onGoalsChange={onGoalsChange} T={T} />
 
       {/* ── Risk Profile ── */}
       <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 14, padding: "18px 20px", marginBottom: 14 }}>
@@ -2141,19 +2403,21 @@ export default function App() {
     try { localStorage.setItem("fm-dark", darkMode) } catch {}
   }, [darkMode, T])
 
-  // Risk profile (per user)
-  const [riskProfile, setRiskProfile] = useState(() => readPref("fm-risk", userId(getUser()), null))
-  const [showRiskModal, setShowRiskModal] = useState(false)
+  // Account profile from the server: the one source for salary, expenses, goals,
+  // risk profile, trading style and watchlist. null until loaded.
+  const [profile, setProfile] = useState(null)
+  const [showSetup, setShowSetup] = useState(false)
+  const [profileKey, setProfileKey] = useState(0)   // remounts the Profile page after the wizard saves
+  const riskProfile  = profile?.risk_profile ?? "moderate"
+  const tradingStyle = profile?.trading_style ?? "swing"
+  const watchlist    = profile?.watchlist ?? EMPTY_LIST
 
   // Nav
   const [tab, setTab] = useState("home")
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   // Chat state
-  const [messages, setMessages] = useState([{
-    role: "bot",
-    text: "Namaste! 💰 Main FinMate AI hun — aapka personal CA, broker, aur financial advisor.\n\nMujhe batao:\n• Koi stock analyze karna hai?\n• Tax planning chahiye?\n• SIP ya investment advice?\n\nMain specific numbers ke saath advice dunga — sirf theory nahi."
-  }])
+  const [messages, setMessages] = useState([WELCOME_MESSAGE])
   const [input, setInput] = useState("")
   const [chatLoading, setChatLoading] = useState(false)
   const chatEndRef = useRef(null)
@@ -2178,28 +2442,77 @@ export default function App() {
   const [sipResult, setSipResult] = useState(null)
   const [sipLoading, setSipLoading] = useState(false)
 
-  // Trading style (per user)
-  const [tradingStyle, setTradingStyle] = useState(() => readPref("fm-trading-style", userId(getUser()), "swing"))
+  // Load the account profile and saved chat whenever a user is signed in.
+  useEffect(() => {
+    if (uid === undefined) return
+    let cancelled = false
+    axios.get(`${API}/auth/me`).then(r => {
+      if (cancelled) return
+      const p = r.data.profile
+      setProfile(p)
+      setMessages(historyToMessages(p.conversation))
+      if (!p.salary && !isOnboardingSkipped(uid)) setShowSetup(true)
+      // Move settings that older versions kept only in this browser onto the account.
+      const local = readLegacyPrefs(uid)
+      const patch = legacyPatch(local, p)
+      const localList = Array.isArray(local.watchlist) ? local.watchlist.filter(w => w && w.symbol) : []
+      const uploads = []
+      if (Object.keys(patch).length) {
+        uploads.push(axios.post(`${API}/auth/update-profile`, patch).then(r2 => {
+          if (!cancelled) setProfile(prev => prev && { ...prev, risk_profile: r2.data.profile.risk_profile, trading_style: r2.data.profile.trading_style })
+        }))
+      }
+      if (localList.length && !p.watchlist.length) {
+        uploads.push(axios.put(`${API}/watchlist`, { watchlist: localList }).then(r3 => {
+          if (!cancelled) setProfile(prev => prev && { ...prev, watchlist: r3.data.watchlist })
+        }))
+      }
+      Promise.all(uploads).then(() => clearLegacyPrefs(uid)).catch(() => {})   // on failure, try again next load
+    }).catch(() => {})   // a 401 is handled by the interceptor; otherwise retry on next load
+    return () => { cancelled = true }
+  }, [uid])
+
+  // Save profile fields (any subset) to the account, then keep the server's copy.
+  const updateProfile = async (patch) => {
+    const r = await axios.post(`${API}/auth/update-profile`, patch)
+    const saved = r.data.profile
+    // p && : before the profile has loaded, never create a partial one (its empty
+    // watchlist could then be saved over the real one); the load brings the saved copy.
+    setProfile(p => p && ({ ...p, salary: saved.salary, expenses: saved.expenses, risk_profile: saved.risk_profile, trading_style: saved.trading_style, goals: saved.goals }))
+    return saved
+  }
+  const setGoals = (goals) => setProfile(p => p && { ...p, goals })
+
   const saveTradingStyle = (s) => {
-    setTradingStyle(s)
-    writePref("fm-trading-style", uid, s)
+    setProfile(p => p && { ...p, trading_style: s })   // instant; the server copy follows
+    updateProfile({ trading_style: s }).catch(() => {})
   }
 
-  // Watchlist (per user, this browser only until server sync lands in Phase 2)
-  const [watchlist, setWatchlist] = useState(() => readPref("fm-watchlist", userId(getUser()), []))
-  // uidRef = whose watchlist is in state. Saving depends on [watchlist] only, so a
-  // login never writes the previous (empty) list over the new user's saved one.
-  const uidRef = useRef(uid)
-  useEffect(() => { writePref("fm-watchlist", uidRef.current, watchlist) }, [watchlist])
+  // Setup wizard
+  const finishSetup = async (patch, goal) => {
+    await updateProfile(patch)
+    if (goal) { const r = await axios.post(`${API}/goals`, goal); setGoals(r.data.goals) }
+    setShowSetup(false); setProfileKey(k => k + 1)
+  }
+  const skipSetup = () => { skipOnboarding(uid); setShowSetup(false) }
 
-  // Someone logged in without a page reload: load their own preferences.
+  // Watchlist: changed here, saved to the account (so it follows you to other devices).
+  const watchlistDirty = useRef(false)
+  const setWatchlist = (update) => {
+    if (!profile) return                                  // not loaded yet: never overwrite the saved list
+    watchlistDirty.current = true
+    setProfile(p => p && { ...p, watchlist: typeof update === "function" ? update(p.watchlist || []) : update })
+  }
   useEffect(() => {
-    if (uidRef.current === uid) return
-    uidRef.current = uid
-    setWatchlist(readPref("fm-watchlist", uid, []))
-    setRiskProfile(readPref("fm-risk", uid, null))
-    setTradingStyle(readPref("fm-trading-style", uid, "swing"))
-  }, [uid])
+    if (!watchlistDirty.current) return
+    watchlistDirty.current = false
+    axios.put(`${API}/watchlist`, { watchlist }).catch(() => {})
+  }, [watchlist])
+
+  const clearChat = async () => {
+    await axios.delete(`${API}/chat/history`)
+    setMessages([WELCOME_MESSAGE])
+  }
 
   const addToWatchlist = (symbol, name) => {
     setWatchlist(prev => {
@@ -2211,25 +2524,16 @@ export default function App() {
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }) }, [messages])
 
-  // Autocomplete
+  // Autocomplete (skipped once when analyzeStock fills the box itself)
+  const skipSuggestRef = useRef(false)
   useEffect(() => {
+    if (skipSuggestRef.current) { skipSuggestRef.current = false; return }
     if (symbol.length < 2) { setSuggestions([]); return }
     const t = setTimeout(async () => {
       try { const r = await axios.get(`${API}/search/${encodeURIComponent(symbol)}`); setSuggestions(r.data.results) } catch { setSuggestions([]) }
     }, 300)
     return () => clearTimeout(t)
   }, [symbol])
-
-  // Show risk modal if no profile set and user goes to chat
-  useEffect(() => {
-    if (tab === "chat" && !riskProfile) setShowRiskModal(true)
-  }, [tab, riskProfile])
-
-  const saveRisk = (r) => {
-    setRiskProfile(r)
-    writePref("fm-risk", uid, r)
-    setShowRiskModal(false)
-  }
 
   // ── UPGRADED sendMessage — CA + Broker AI ──
   const sendMessage = async () => {
@@ -2260,7 +2564,6 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       const r = await axios.post(`${API}/chat`, {
         message       : userMsg,
         extra_context : stockContext,
-        risk_profile  : riskProfile || "moderate"
       })
       setMessages(p => [...p, { role: "bot", text: r.data.reply }])
     } catch {
@@ -2271,11 +2574,12 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
   const analyzeStock = async (sym, styleOverride) => {
     const s = sym || symbol; if (!s.trim()) return
     const style = styleOverride || tradingStyle
+    if (s !== symbol) skipSuggestRef.current = true
     setSymbol(s); setSuggestions([]); setStockLoading(true)
     setStockData(null); setStockReport(""); setStockError("")
     try {
       const r = await axios.get(`${API}/analyze/${encodeURIComponent(s.trim())}`, { params: { trading_style: style } })
-      setStockData({ ...r.data.data, market_status: r.data.market_status, verdict: r.data.verdict, resolved: r.data.resolved, searched: r.data.searched })
+      setStockData({ ...r.data.data, market_status: r.data.market_status, verdict: r.data.verdict, resolved: r.data.resolved, searched: r.data.searched, fetched_at: new Date() })
       setStockReport(r.data.report)
     } catch { setStockError("Stock not found. Check the name or symbol and try again.") }
     finally { setStockLoading(false) }
@@ -2336,8 +2640,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
   return (
     <div style={{ background: T.bgSub, minHeight: "100vh", color: T.text, transition: "background 0.25s, color 0.25s" }}>
 
-      {/* Risk modal */}
-      {showRiskModal && <RiskModal onSave={saveRisk} T={T} />}
+      {/* First-login setup wizard */}
+      {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} T={T} />}
 
       {/* ── TOPBAR ── */}
       <div style={{ position: "sticky", top: 0, zIndex: 300, background: T.navBg, backdropFilter: "blur(12px)", borderBottom: `1px solid ${T.border}`, padding: "0 20px", height: 52, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, transition: "background 0.25s, border-color 0.25s" }}>
@@ -2425,14 +2729,18 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
 
       {/* ── PAGES ── */}
       {tab === "home"   && <HomePage setTab={setTab} setInput={setInput} chatInputRef={chatInputRef} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} />}
-      {tab === "chat"   && <ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />}
+      {tab === "chat"   && <ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />}
       {tab === "stocks" && <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />}
       {tab === "tax"    && <TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} T={T} />}
       {tab === "sip"     && <SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} T={T} />}
       {tab === "news"    && <NewsPage T={T} />}
       {tab === "compare"  && <ComparePage T={T} analyzeStock={analyzeStock} setTab={setTab} />}
       {tab === "screener" && <ScreenerPage T={T} analyzeStock={analyzeStock} setTab={setTab} />}
-      {tab === "profile" && <ProfilePage authUser={authUser} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} setTab={setTab} />}
+      {tab === "profile" && (profile
+        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} T={T} watchlist={watchlist} analyzeStock={analyzeStock} setTab={setTab} />
+        : <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
+            {[120, 80, 200, 160].map((h, i) => <Skeleton key={i} h={h} T={T} style={{ marginBottom: 12 }} />)}
+          </div>)}
 
       {/* ── BOTTOM NAV (mobile) ── */}
       <div className="mobile-only" style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: T.navBg, backdropFilter: "blur(10px)", borderTop: `1px solid ${T.border}`, zIndex: 200 }}>

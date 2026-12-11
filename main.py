@@ -4,6 +4,9 @@ load_dotenv()  # before importing modules that read the environment
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from typing import Literal, Optional
+from datetime import date
+import uuid
 from stock_data import get_stock_data
 from ai_report import generate_report
 from tax_calculator import calculate_tax
@@ -14,7 +17,7 @@ from verdict import extract_verdict
 from auth import (
     init_db, get_db, hash_password, verify_password,
     create_token, get_current_user,
-    load_user_profile, save_user_profile
+    load_user_profile, save_user_profile, normalize_goal
 )
 from groq import Groq
 import yfinance as yf
@@ -78,17 +81,33 @@ class LoginRequest(BaseModel):
     password: str
 
 class ChatRequest(BaseModel):
-    message      : str
-    salary       : int = 0
-    expenses     : int = 0
-    extra_context: str = ""
-    risk_profile : str = "moderate"
+    # Salary, expenses and risk profile come from the saved profile only, so the
+    # Profile page is the one place they are set (extra fields are ignored).
+    message      : str = Field(min_length=1, max_length=2000)
+    extra_context: str = Field("", max_length=4000)
+
+RiskProfile  = Literal["conservative", "moderate", "aggressive"]
+TradingStyle = Literal["intraday", "swing", "positional", "longterm"]
 
 class ProfileUpdate(BaseModel):
-    salary        : int = 0
-    expenses      : int = 0
-    risk_profile  : str = "moderate"
-    trading_style : str = "swing"
+    # Every field is optional: only the ones sent are changed.
+    salary        : Optional[int]          = Field(None, ge=0, le=100_000_000)
+    expenses      : Optional[int]          = Field(None, ge=0, le=100_000_000)
+    risk_profile  : Optional[RiskProfile]  = None
+    trading_style : Optional[TradingStyle] = None
+
+class GoalIn(BaseModel):
+    name         : str           = Field(min_length=1, max_length=80)
+    target_amount: float         = Field(ge=0, le=1e11)
+    saved_amount : float         = Field(0, ge=0, le=1e11)
+    target_year  : Optional[int] = Field(None, ge=2000, le=2100)
+
+class WatchItem(BaseModel):
+    symbol: str = Field(min_length=1, max_length=30)
+    name  : str = Field("", max_length=120)
+
+class WatchlistIn(BaseModel):
+    watchlist: list[WatchItem] = Field(default_factory=list, max_length=50)
 
 class ChangePasswordRequest(BaseModel):
     old_password: str = ""
@@ -183,17 +202,14 @@ def login(req: LoginRequest):
 @app.get("/auth/me")
 def get_me(current_user: dict = Depends(get_current_user)):
     profile = load_user_profile(current_user["user_id"])
-    return {"success": True, "user": current_user, "profile": profile}
+    return {"success": True, "user": current_user, "profile": {**profile, "goals": goal_views(profile)}}
 
 @app.post("/auth/update-profile")
 def update_profile(req: ProfileUpdate, current_user: dict = Depends(get_current_user)):
     profile = load_user_profile(current_user["user_id"])
-    profile["salary"]        = req.salary
-    profile["expenses"]      = req.expenses
-    profile["risk_profile"]  = req.risk_profile
-    profile["trading_style"] = req.trading_style
+    profile.update(req.model_dump(exclude_none=True))
     save_user_profile(current_user["user_id"], profile)
-    return {"success": True, "profile": profile}
+    return {"success": True, "profile": {**profile, "goals": goal_views(profile)}}
 
 @app.post("/auth/change-password")
 def change_password(req: ChangePasswordRequest, current_user: dict = Depends(get_current_user)):
@@ -282,13 +298,11 @@ def analyze_stock(query: str, trading_style: str = "swing"):
 @app.post("/chat")
 def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
     try:
-        profile = load_user_profile(current_user["user_id"])
-        if req.salary:   profile["salary"]   = req.salary
-        if req.expenses: profile["expenses"] = req.expenses
-        profile["savings"]      = max(0, profile["salary"] - profile["expenses"])
-        risk_profile            = req.risk_profile or profile.get("risk_profile", "moderate")
-        profile["risk_profile"] = risk_profile
-        risk_emoji = {"conservative": "🛡️", "moderate": "⚖️", "aggressive": "🚀"}.get(risk_profile, "⚖️")
+        profile      = load_user_profile(current_user["user_id"])
+        risk_profile = profile.get("risk_profile") or "moderate"
+        risk_emoji   = {"conservative": "🛡️", "moderate": "⚖️", "aggressive": "🚀"}.get(risk_profile, "⚖️")
+        goals_text   = "; ".join(describe_goal(g) for g in goal_views(profile)) or "Not set"
+        salary_text  = f"₹{profile['salary']:,}/month" if profile["salary"] else "Not shared yet — ask for it if the answer depends on it"
         stock_block = ""
         if req.extra_context and req.extra_context.strip():
             stock_block = f"\n════════════════════\nLIVE STOCK DATA:\n{req.extra_context.strip()}\n════════════════════"
@@ -298,11 +312,12 @@ def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
 
 USER:
 • Name        : {current_user['name']}
-• Salary      : ₹{profile['salary']:,}/month
+• Salary      : {salary_text}
 • Expenses    : ₹{profile['expenses']:,}/month
 • Savings     : ₹{max(0, profile['salary'] - profile['expenses']):,}/month
-• Goals       : {profile.get('goals') or 'Not set'}
+• Goals       : {goals_text}
 • Risk Profile: {risk_emoji} {risk_profile.upper()}
+• Trading style: {profile.get('trading_style') or 'swing'}
 {stock_block}
 
 RULES:
@@ -332,19 +347,105 @@ RULES:
     except Exception:
         raise server_error("Chat is unavailable right now. Please try again.")
 
-@app.post("/goals")
-def add_goal(goal: dict, current_user: dict = Depends(get_current_user)):
+@app.get("/chat/history")
+def chat_history(current_user: dict = Depends(get_current_user)):
+    """The saved conversation (last 30 messages), oldest first."""
     profile = load_user_profile(current_user["user_id"])
-    profile["goals"].append(goal.get("goal", ""))
-    save_user_profile(current_user["user_id"], profile)
-    return {"success": True, "goals": profile["goals"]}
+    return {"success": True, "messages": profile["conversation"]}
 
-@app.post("/watchlist/save")
-def save_watchlist(data: dict, current_user: dict = Depends(get_current_user)):
+@app.delete("/chat/history")
+def clear_chat_history(current_user: dict = Depends(get_current_user)):
+    """Forget the conversation: the AI stops seeing it too."""
     profile = load_user_profile(current_user["user_id"])
-    profile["watchlist"] = data.get("watchlist", [])
+    profile["conversation"] = []
     save_user_profile(current_user["user_id"], profile)
     return {"success": True}
+
+# ─── GOALS ────────────────────────────────────────────────────────
+# Expected yearly return used for "save ₹X a month" estimates, by risk profile.
+GOAL_RETURN = {"conservative": 7.0, "moderate": 10.0, "aggressive": 12.0}
+
+def goal_views(profile: dict) -> list:
+    """Goals plus the monthly saving each one needs (an estimate, not advice)."""
+    annual = GOAL_RETURN.get(profile.get("risk_profile"), 10.0)
+    this_year = date.today().year
+    views = []
+    for g in profile["goals"]:
+        years = (g["target_year"] - this_year) if g["target_year"] else None
+        monthly = None
+        if years and years > 0 and g["target_amount"] > 0:
+            # what is already saved keeps growing; the SIP covers the rest
+            grown_savings = g["saved_amount"] * (1 + annual / 100) ** years
+            monthly = calculate_goal_sip(max(0.0, g["target_amount"] - grown_savings), annual, years)
+        progress = min(100.0, round(g["saved_amount"] / g["target_amount"] * 100, 1)) if g["target_amount"] else 0.0
+        views.append({**g, "years_left": years, "monthly_needed": monthly,
+                      "assumed_return": annual, "progress_pct": progress})
+    return views
+
+def describe_goal(g: dict) -> str:
+    text = f"{g['name']} — ₹{g['target_amount']:,.0f}"
+    if g["target_year"]:
+        text += f" by {g['target_year']}"
+    if g["saved_amount"]:
+        text += f" (₹{g['saved_amount']:,.0f} saved)"
+    if g.get("monthly_needed"):
+        text += f", needs ~₹{g['monthly_needed']:,.0f}/month"
+    return text
+
+def _find_goal(profile: dict, goal_id: str) -> dict:
+    for g in profile["goals"]:
+        if g["id"] == goal_id:
+            return g
+    raise HTTPException(status_code=404, detail="Goal not found")
+
+@app.get("/goals")
+def list_goals(current_user: dict = Depends(get_current_user)):
+    return {"success": True, "goals": goal_views(load_user_profile(current_user["user_id"]))}
+
+@app.post("/goals")
+def add_goal(goal: GoalIn, current_user: dict = Depends(get_current_user)):
+    profile = load_user_profile(current_user["user_id"])
+    if len(profile["goals"]) >= 20:
+        raise HTTPException(status_code=400, detail="You can have up to 20 goals")
+    profile["goals"].append(normalize_goal({**goal.model_dump(), "id": uuid.uuid4().hex[:10]}))
+    save_user_profile(current_user["user_id"], profile)
+    return {"success": True, "goals": goal_views(profile)}
+
+@app.put("/goals/{goal_id}")
+def update_goal(goal_id: str, goal: GoalIn, current_user: dict = Depends(get_current_user)):
+    profile = load_user_profile(current_user["user_id"])
+    _find_goal(profile, goal_id).update(normalize_goal({**goal.model_dump(), "id": goal_id}))
+    save_user_profile(current_user["user_id"], profile)
+    return {"success": True, "goals": goal_views(profile)}
+
+@app.delete("/goals/{goal_id}")
+def delete_goal(goal_id: str, current_user: dict = Depends(get_current_user)):
+    profile = load_user_profile(current_user["user_id"])
+    profile["goals"].remove(_find_goal(profile, goal_id))
+    save_user_profile(current_user["user_id"], profile)
+    return {"success": True, "goals": goal_views(profile)}
+
+# ─── WATCHLIST (saved on the account, so it follows you across devices) ──
+@app.get("/watchlist")
+def get_watchlist(current_user: dict = Depends(get_current_user)):
+    return {"success": True, "watchlist": load_user_profile(current_user["user_id"])["watchlist"]}
+
+@app.put("/watchlist")
+def put_watchlist(data: WatchlistIn, current_user: dict = Depends(get_current_user)):
+    seen, items = set(), []
+    for w in data.watchlist:                      # drop duplicates, keep order
+        sym = w.symbol.strip().upper()
+        if sym and sym not in seen:
+            seen.add(sym)
+            items.append({"symbol": sym, "name": w.name.strip() or sym})
+    profile = load_user_profile(current_user["user_id"])
+    profile["watchlist"] = items
+    save_user_profile(current_user["user_id"], profile)
+    return {"success": True, "watchlist": items}
+
+@app.post("/watchlist/save")   # older clients
+def save_watchlist(data: WatchlistIn, current_user: dict = Depends(get_current_user)):
+    return put_watchlist(data, current_user)
 
 @app.post("/tax")
 def tax_calculator(req: TaxRequest):

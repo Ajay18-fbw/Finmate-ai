@@ -11,6 +11,7 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import date
 from unittest import mock
 
 try:
@@ -181,6 +182,92 @@ class MarketApiTest(ApiTestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["winner"], "Tata Consultancy Services")
         self.assertEqual(r.json()["sym1"]["symbol"], "INR=X")
+
+
+def ai_reply(text):
+    return types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=text))])
+
+
+class ProfileApiTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        reg = self.register(f"p{id(self)}@example.com")
+        self.uid = reg["user"]["id"]
+        self.h = {"Authorization": f"Bearer {reg['token']}"}
+
+    def update(self, **patch):
+        return self.client.post("/auth/update-profile", headers=self.h, json=patch)
+
+    def test_partial_update_keeps_other_fields(self):
+        self.assertEqual(self.update(salary=60000, expenses=35000, risk_profile="aggressive").status_code, 200)
+        r = self.update(trading_style="longterm")          # only the style changes
+        p = r.json()["profile"]
+        self.assertEqual((p["salary"], p["expenses"], p["risk_profile"], p["trading_style"]),
+                         (60000, 35000, "aggressive", "longterm"))
+
+    def test_update_rejects_bad_values(self):
+        self.assertEqual(self.update(risk_profile="yolo").status_code, 422)
+        self.assertEqual(self.update(salary=-1).status_code, 422)
+
+    def test_chat_uses_saved_profile_and_keeps_history(self):
+        self.update(salary=50000, expenses=20000, risk_profile="conservative")
+        self.client.post("/goals", headers=self.h, json={"name": "Car", "target_amount": 500000, "target_year": date.today().year + 3})
+        with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("PPF lo.")) as create:
+            # a risk_profile sent by an old client is ignored: the profile is the one source
+            r = self.client.post("/chat", headers=self.h, json={"message": "Kya karun?", "risk_profile": "aggressive"})
+        self.assertEqual(r.status_code, 200, r.text)
+        system = create.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("CONSERVATIVE", system)
+        self.assertIn("₹50,000/month", system)
+        self.assertIn("Car — ₹500,000", system)
+        history = self.client.get("/chat/history", headers=self.h).json()["messages"]
+        self.assertEqual(history, [{"role": "user", "content": "Kya karun?"}, {"role": "assistant", "content": "PPF lo."}])
+        self.assertEqual(self.client.delete("/chat/history", headers=self.h).status_code, 200)
+        self.assertEqual(self.client.get("/chat/history", headers=self.h).json()["messages"], [])
+
+    def test_chat_requires_login_and_a_message(self):
+        self.assertEqual(self.client.post("/chat", json={"message": "hi"}).status_code, 401)
+        self.assertEqual(self.client.post("/chat", headers=self.h, json={"message": ""}).status_code, 422)
+
+    def test_goal_crud_and_monthly_plan(self):
+        year = date.today().year + 5
+        r = self.client.post("/goals", headers=self.h, json={"name": "House", "target_amount": 1_000_000, "target_year": year})
+        self.assertEqual(r.status_code, 200, r.text)
+        g = r.json()["goals"][0]
+        self.assertEqual((g["name"], g["years_left"], g["assumed_return"], g["progress_pct"]), ("House", 5, 10.0, 0.0))
+        self.assertGreater(g["monthly_needed"], 10_000)
+        self.assertLess(g["monthly_needed"], 1_000_000 / 60)   # returns make it cheaper than saving flat
+
+        r = self.client.put(f"/goals/{g['id']}", headers=self.h,
+                            json={"name": "House", "target_amount": 1_000_000, "saved_amount": 250_000, "target_year": year})
+        g2 = r.json()["goals"][0]
+        self.assertEqual(g2["progress_pct"], 25.0)
+        self.assertLess(g2["monthly_needed"], g["monthly_needed"])
+        self.assertEqual(self.client.get("/auth/me", headers=self.h).json()["profile"]["goals"][0]["id"], g["id"])
+
+        self.assertEqual(self.client.delete(f"/goals/{g['id']}", headers=self.h).json()["goals"], [])
+        self.assertEqual(self.client.delete(f"/goals/{g['id']}", headers=self.h).status_code, 404)
+
+    def test_goal_validation(self):
+        self.assertEqual(self.client.post("/goals", headers=self.h, json={"name": "", "target_amount": 5}).status_code, 422)
+        self.assertEqual(self.client.post("/goals", headers=self.h, json={"name": "X", "target_amount": -5}).status_code, 422)
+        self.assertEqual(self.client.post("/goals", json={"name": "X", "target_amount": 5}).status_code, 401)
+
+    def test_old_text_goals_are_upgraded(self):
+        main.save_user_profile(self.uid, {**main.load_user_profile(self.uid), "goals": ["Buy a bike"]})
+        goals = self.client.get("/goals", headers=self.h).json()["goals"]
+        self.assertEqual((goals[0]["name"], goals[0]["id"], goals[0]["monthly_needed"]), ("Buy a bike", "g1", None))
+
+    def test_watchlist_is_saved_on_the_account(self):
+        body = {"watchlist": [{"symbol": "tcs.ns", "name": "TCS"}, {"symbol": "TCS.NS"}, {"symbol": "AAPL", "name": ""}]}
+        r = self.client.put("/watchlist", headers=self.h, json=body)
+        expected = [{"symbol": "TCS.NS", "name": "TCS"}, {"symbol": "AAPL", "name": "AAPL"}]
+        self.assertEqual(r.json()["watchlist"], expected)
+        self.assertEqual(self.client.get("/watchlist", headers=self.h).json()["watchlist"], expected)
+        self.assertEqual(self.client.post("/watchlist/save", headers=self.h, json={"watchlist": []}).status_code, 200)
+        self.assertEqual(self.client.get("/watchlist", headers=self.h).json()["watchlist"], [])
+        too_many = {"watchlist": [{"symbol": f"S{i}"} for i in range(51)]}
+        self.assertEqual(self.client.put("/watchlist", headers=self.h, json=too_many).status_code, 422)
 
 
 class StartupSafetyTest(unittest.TestCase):

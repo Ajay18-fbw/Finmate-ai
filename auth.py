@@ -181,6 +181,30 @@ def fetchone(conn, query, params=()):
     return dict(row)      # sqlite3.Row also supports dict()
 
 # ─── Profile Helpers ──────────────────────────────────────────────
+def normalize_goal(goal, index: int = 0) -> dict:
+    """Goals used to be plain strings; store them as records with an id."""
+    if isinstance(goal, str):
+        goal = {"name": goal}
+    if not isinstance(goal, dict):
+        goal = {}
+    def num(key):
+        try:
+            return max(0.0, float(goal.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0.0
+    year = goal.get("target_year")
+    try:
+        year = int(year) if year not in (None, "") else None
+    except (TypeError, ValueError):
+        year = None
+    return {
+        "id"           : str(goal.get("id") or f"g{index + 1}"),
+        "name"         : str(goal.get("name") or "Untitled goal")[:80],
+        "target_amount": num("target_amount"),
+        "saved_amount" : num("saved_amount"),
+        "target_year"  : year,
+    }
+
 def load_user_profile(user_id: int) -> dict:
     conn = get_db()
     try:
@@ -203,7 +227,7 @@ def load_user_profile(user_id: int) -> dict:
         "user_id"      : user_id,
         "salary"       : row.get("salary", 0),
         "expenses"     : row.get("expenses", 0),
-        "goals"        : json.loads(row.get("goals") or "[]"),
+        "goals"        : [normalize_goal(g, i) for i, g in enumerate(json.loads(row.get("goals") or "[]"))],
         "risk_profile" : row.get("risk_profile") or "moderate",
         "trading_style": row.get("trading_style") or "swing",
         "conversation" : json.loads(row.get("conversation") or "[]"),

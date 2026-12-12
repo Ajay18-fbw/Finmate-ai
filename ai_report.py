@@ -1,4 +1,4 @@
-from ai_client import require_client
+from ai_client import complete
 from verdict import VERDICT_LINE_INSTRUCTION
 
 
@@ -261,14 +261,8 @@ Max 350 words.
     options = "BULLISH, NEUTRAL, BEARISH" if asset_type == "index" else "BUY, HOLD, SELL, AVOID"
     prompt += "\n" + VERDICT_LINE_INSTRUCTION.format(options=options)
 
-    response = require_client().chat.completions.create(   # AINotConfigured without a key
-        model      = "llama-3.3-70b-versatile",
-        messages   = [{"role": "user", "content": prompt}],
-        max_tokens = 1200,
-        temperature= 0.65,
-    )
-
-    return response.choices[0].message.content
+    # AINotConfigured without a key
+    return complete([{"role": "user", "content": prompt}], max_tokens=1600, temperature=0.65)
 
 
 if __name__ == "__main__":

@@ -19,9 +19,10 @@ from auth import (
     create_token, get_current_user,
     load_user_profile, save_user_profile, normalize_goal
 )
-from ai_client import client, require_client, AINotConfigured, AI_OFF_MESSAGE
+from groq import APIError
+from ai_client import client, complete, reply_language, AINotConfigured, AI_OFF_MESSAGE, AI_ERROR_MESSAGE
 import yfinance as yf
-import logging, math
+import logging, math, re
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("finmate")
@@ -297,6 +298,35 @@ def analyze_stock(query: str, trading_style: str = "swing"):
     except Exception:
         raise server_error("Analysis failed. Please try again in a minute.")
 
+_GREETING = re.compile(r"^\s*(namaste|namaskar|hello|hi|hey|नमस्ते|नमस्कार)(?=[\s!,.।🙏]|$)[^\n]{0,40}\n+", re.IGNORECASE)
+
+
+def drop_greeting(reply: str) -> str:
+    """Remove a greeting line from the top of a reply in an ongoing chat."""
+    trimmed = _GREETING.sub("", reply, count=1).lstrip()
+    return trimmed or reply
+
+
+def tax_facts(monthly_salary: int) -> str:
+    """Correct tax figures for the chat prompt, so the AI doesn't use outdated slabs."""
+    if not monthly_salary:
+        return ""
+    annual = monthly_salary * 12
+    plain  = calculate_tax(annual)
+    saving = calculate_tax(annual, investments_80c=150000, insurance_80d=25000)
+    if saving["old_regime_tax"] == saving["new_regime_tax"]:
+        verdict = "a tie after full 80C + 80D, so the New regime wins on simplicity (no proofs needed)"
+    else:
+        verdict = f"{saving['better_regime']}, even after full 80C + 80D"
+    return (f"\nTAX FACTS ({plain['financial_year_label']}; income ≈ ₹{annual:,}/year = salary × 12). "
+            "These are correct: state them as plain facts, don't mention where they came from.\n"
+            f"• New regime tax: ₹{plain['new_regime_tax']:,} (₹75,000 standard deduction and the 87A rebate included)\n"
+            f"• Old regime tax: ₹{plain['old_regime_tax']:,} with no deductions; "
+            f"₹{saving['old_regime_tax']:,} with full 80C (₹1,50,000) + 80D (₹25,000)\n"
+            f"• Better choice: {verdict}. "
+            "80C/80D investments only reduce tax under the old regime.\n")
+
+
 @app.post("/chat")
 def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
     try:
@@ -308,7 +338,10 @@ def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
         stock_block = ""
         if req.extra_context and req.extra_context.strip():
             stock_block = f"\n════════════════════\nLIVE STOCK DATA:\n{req.extra_context.strip()}\n════════════════════"
-        system_prompt = f"""You are FinMate AI — a dual-expert financial advisor:
+        today        = date.today()
+        language     = reply_language(req.message)
+        tax_block    = tax_facts(profile["salary"])
+        system_prompt = f"""You are FinMate AI — a dual-expert financial advisor. Today is {today:%d %B %Y} (Indian financial year {today.year if today.month >= 4 else today.year - 1}-{str((today.year + 1 if today.month >= 4 else today.year) % 100).zfill(2)}); count time to goals from today.
 🏦 CA EXPERTISE: Tax planning (80C/80D/HRA/NPS), ITR, old vs new regime, salary structuring
 📈 BROKER EXPERTISE: Stock entry/exit/stop-loss/target, portfolio allocation, MF selection, SIP strategy
 
@@ -320,34 +353,47 @@ USER:
 • Goals       : {goals_text}
 • Risk Profile: {risk_emoji} {risk_profile.upper()}
 • Trading style: {profile.get('trading_style') or 'swing'}
-{stock_block}
+{tax_block}{stock_block}
 
 RULES:
 1. Specific ₹ amounts + % always
 2. Stocks: entry price, stop loss, target (1M/3M/6M), position size %
-3. Tax: exact savings + IT section
+3. Tax: exact savings + IT section. Use the TAX FACTS above exactly; never use slab rates from memory
 4. MF: real fund names + expected CAGR
 5. Risk: Conservative=FD/PPF | Moderate=60:40 | Aggressive=stocks/small-cap
-6. Hinglish — conversational, trusted CA friend tone
+6. Conversational, trusted CA friend tone
 7. End with "📌 Next Step:" always
-8. >₹5L: add "⚠️ SEBI registered advisor se confirm karo"
+8. >₹5L: add a line starting "⚠️" telling them to confirm with a SEBI-registered advisor
 9. Use EXACT stock data if provided above
 10. Max 300 words
+
+LANGUAGE: Reply in {language}. Always match the language of the user's latest message, even if
+earlier messages were in another language. When unsure, use English. Keep ₹ amounts, fund names,
+tickers and tax section numbers (80C, 80D) as they are.
 """
         msgs = [{"role": "system", "content": system_prompt}]
         msgs.extend(profile["conversation"][-12:])
         msgs.append({"role": "user", "content": req.message})
-        response = require_client().chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=msgs, max_tokens=520, temperature=0.65
-        )
-        reply = response.choices[0].message.content.strip()
+        # Last word before the reply: models follow this over the style of earlier messages.
+        greeting = "You may greet the user briefly." if not profile["conversation"] else \
+                   "Do not greet or say Namaste/Hello: this is an ongoing chat, answer directly."
+        msgs.append({"role": "system", "content": f"Reply in {language}. {greeting}"})
+        reply = complete(msgs, max_tokens=1000, temperature=0.65)
+        if profile["conversation"]:
+            reply = drop_greeting(reply)        # models copy the greeting of earlier replies
+        if not reply:
+            raise HTTPException(status_code=503, detail=AI_ERROR_MESSAGE)
         profile["conversation"].append({"role": "user",      "content": req.message})
         profile["conversation"].append({"role": "assistant", "content": reply})
         save_user_profile(current_user["user_id"], profile)
         return {"success": True, "reply": reply}
     except AINotConfigured:
         raise HTTPException(status_code=503, detail=AI_OFF_MESSAGE)
+    except APIError:
+        logger.exception("Groq call failed in /chat")
+        raise HTTPException(status_code=503, detail=AI_ERROR_MESSAGE)
+    except HTTPException:
+        raise
     except Exception:
         raise server_error("Chat is unavailable right now. Please try again.")
 
@@ -570,12 +616,7 @@ def get_news(symbol: str):
                     "SENTIMENT: Positive\n"
                     "SUMMARY: 1 line English summary for investors (max 15 words)"
                 )
-                resp = require_client().chat.completions.create(
-                    model="llama-3.3-70b-versatile",
-                    messages=[{"role": "user", "content": prompt}],
-                    max_tokens=80, temperature=0.4
-                )
-                text = resp.choices[0].message.content.strip()
+                text = complete([{"role": "user", "content": prompt}], max_tokens=200, temperature=0.4)
                 sentiment, ai_sum = "Neutral", art["title"]
                 for line in text.split("\n"):
                     if line.startswith("SENTIMENT:"):
@@ -622,12 +663,7 @@ def compare_stocks(sym1: str, sym2: str):
         if client is None:
             return {"success": True, "sym1": results[sym1], "sym2": results[sym2],
                     "verdict": AI_OFF_MESSAGE, "winner": None}
-        resp    = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=260, temperature=0.6
-        )
-        verdict = resp.choices[0].message.content.strip()
+        verdict = complete([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.6)
         winner  = None
         vl      = verdict.lower()
         if "winner:" in vl:
@@ -649,16 +685,17 @@ def watchlist_prices(data: dict):
                 ticker = yf.Ticker(sym)
                 hist   = ticker.history(period="2d")
                 info   = ticker.fast_info
-                if len(hist) >= 2:
-                    prev   = hist["Close"].iloc[-2]
-                    curr   = hist["Close"].iloc[-1]
+                closes = hist["Close"].dropna() if len(hist) else hist
+                if len(closes) >= 2 and closes.iloc[-2]:
+                    prev   = float(closes.iloc[-2])
+                    curr   = float(closes.iloc[-1])
                     change = round(((curr - prev) / prev) * 100, 2)
                     result.append({"symbol": sym, "price": round(curr, 2),
                                    "change": change,
                                    "currency": getattr(info, "currency", "INR")})
                 else:
                     result.append({"symbol": sym, "price": None, "change": 0, "currency": "INR"})
-            except:
+            except Exception:
                 result.append({"symbol": sym, "price": None, "change": 0, "currency": "INR"})
         return {"success": True, "data": result}
     except Exception:

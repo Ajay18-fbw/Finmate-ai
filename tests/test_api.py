@@ -58,6 +58,7 @@ def setUpModule():
         "JWT_SECRET": "test-secret-" + "x" * 40,
         "DATABASE_URL": "",                            # force SQLite
         "GROQ_API_KEY": "test-key",
+        "GROQ_MODEL": "",                              # the default model, whatever .env says
     })
     _saved["env"].start()
     fake_yf = types.ModuleType("yfinance"); fake_yf.Search = FakeSearch
@@ -216,7 +217,10 @@ class ProfileApiTest(ApiTestCase):
             # a risk_profile sent by an old client is ignored: the profile is the one source
             r = self.client.post("/chat", headers=self.h, json={"message": "Kya karun?", "risk_profile": "aggressive"})
         self.assertEqual(r.status_code, 200, r.text)
-        system = create.call_args.kwargs["messages"][0]["content"]
+        kwargs = create.call_args.kwargs
+        self.assertEqual((kwargs["model"], kwargs["reasoning_effort"]), ("openai/gpt-oss-120b", "low"))
+        system = kwargs["messages"][1]["content"]       # [0] is the plain-text rule
+        self.assertIn(f"Today is {date.today():%d %B %Y}", system)
         self.assertIn("CONSERVATIVE", system)
         self.assertIn("₹50,000/month", system)
         self.assertIn("Car — ₹500,000", system)
@@ -224,6 +228,79 @@ class ProfileApiTest(ApiTestCase):
         self.assertEqual(history, [{"role": "user", "content": "Kya karun?"}, {"role": "assistant", "content": "PPF lo."}])
         self.assertEqual(self.client.delete("/chat/history", headers=self.h).status_code, 200)
         self.assertEqual(self.client.get("/chat/history", headers=self.h).json()["messages"], [])
+
+    def test_chat_reports_ai_failures_clearly_and_keeps_no_history(self):
+        import httpx, groq
+        down = groq.APIConnectionError(request=httpx.Request("POST", "https://api.groq.com"))
+        for effect in (dict(side_effect=down), dict(return_value=ai_reply(None))):
+            with mock.patch.object(main.client.chat.completions, "create", **effect):
+                r = self.client.post("/chat", headers=self.h, json={"message": "hi"})
+            self.assertEqual(r.status_code, 503, effect)
+            self.assertEqual(r.json()["detail"], main.AI_ERROR_MESSAGE)
+        self.assertEqual(self.client.get("/chat/history", headers=self.h).json()["messages"], [])
+
+    def test_ai_markdown_is_turned_into_plain_text(self):
+        md = ("## 1️⃣ Goal check\n\n| Item | Amount |\n|------|-------:|\n| Salary | 60,000 |\n\n---\n"
+              "- **Time left:** 34 months\n* Save \\[₹8,824\\] a month\nVERDICT: **BUY**")
+        self.assertEqual(main.complete.__module__, "ai_client")
+        import ai_client
+        self.assertEqual(ai_client.to_plain_text(md),
+                         "1️⃣ Goal check\n\nItem · Amount\nSalary · 60,000\n\n"
+                         "• Time left: 34 months\n• Save ₹8,824 a month\nVERDICT: BUY")
+        self.assertEqual(ai_client.to_plain_text("snake__case stays, 5 - 3 = 2"), "snake__case stays, 5 - 3 = 2")
+        with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("**Haan.**")) as create:
+            r = self.client.post("/chat", headers=self.h, json={"message": "hi"})
+        self.assertEqual(r.json()["reply"], "Haan.")
+        self.assertIn("plain text only", create.call_args.kwargs["messages"][0]["content"])
+
+    def test_reply_language_follows_the_users_message(self):
+        import ai_client as ac
+        cases = {
+            "hi": ac.ENGLISH, "Hello": ac.ENGLISH, "Am I saving enough for my goals?": ac.ENGLISH,
+            "Should I buy TCS at 3400 with a stop loss?": ac.ENGLISH, "Tell me about 80C and ELSS": ac.ENGLISH,
+            "Is it a good time to invest in a SIP for me?": ac.ENGLISH,
+            "Kya karun?": ac.HINGLISH, "Tata khareedun?": ac.HINGLISH,
+            "mujhe 80C mein kitna invest karna chahiye": ac.HINGLISH,
+            "Stop loss kahan rakhu?": ac.HINGLISH,
+            "मुझे SIP कैसे शुरू करना चाहिए?": ac.HINDI, "TCS खरीदूं?": ac.HINDI,
+        }
+        for message, language in cases.items():
+            self.assertEqual(ac.reply_language(message), language, message)
+
+    def test_chat_prompt_asks_for_the_users_language(self):
+        for message, expected in (("How do I start a SIP?", "Reply in English."),
+                                  ("SIP kaise shuru karun?", "Reply in Hinglish"),
+                                  ("SIP कैसे शुरू करूं?", "Reply in Hindi, written in Devanagari")):
+            with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("ok")) as create:
+                self.client.post("/chat", headers=self.h, json={"message": message})
+            msgs = create.call_args.kwargs["messages"]
+            self.assertIn(expected, msgs[1]["content"], message)
+            self.assertNotIn("Hinglish —", msgs[1]["content"])   # no fixed Hinglish rule any more
+            self.assertEqual(msgs[-1]["role"], "system")         # the language reminder comes last
+            self.assertIn(expected, msgs[-1]["content"])
+        self.assertIn("Do not greet", msgs[-1]["content"])       # not the first message any more
+
+    def test_chat_gets_tax_figures_from_the_tax_engine(self):
+        self.update(salary=60000)
+        with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("ok")) as create:
+            self.client.post("/chat", headers=self.h, json={"message": "Old or new regime?"})
+        system = create.call_args.kwargs["messages"][1]["content"]
+        expected = main.calculate_tax(720000)
+        self.assertIn(f"New regime tax: ₹{expected['new_regime_tax']:,}", system)
+        self.assertIn(f"Old regime tax: ₹{expected['old_regime_tax']:,} with no deductions", system)
+        self.assertEqual(main.tax_facts(0), "")
+
+    def test_ongoing_chat_drops_repeated_greeting(self):
+        self.assertEqual(main.drop_greeting("Namaste Test User! 🙏\n\nNew regime is better."), "New regime is better.")
+        self.assertEqual(main.drop_greeting("नमस्ते!\nनई व्यवस्था बेहतर है।"), "नई व्यवस्था बेहतर है।")
+        self.assertEqual(main.drop_greeting("Hike your SIP by 10%.\nThen review."), "Hike your SIP by 10%.\nThen review.")
+        self.assertEqual(main.drop_greeting("Hi there!"), "Hi there!")      # never return an empty reply
+        replies = [ai_reply("Namaste User! 🙏\n\nStart with ₹5,000."), ai_reply("Namaste User! 🙏\n\nAdd PPF.")]
+        with mock.patch.object(main.client.chat.completions, "create", side_effect=replies):
+            first  = self.client.post("/chat", headers=self.h, json={"message": "How do I start?"}).json()["reply"]
+            second = self.client.post("/chat", headers=self.h, json={"message": "What next?"}).json()["reply"]
+        self.assertTrue(first.startswith("Namaste"))                  # the first reply may greet
+        self.assertEqual(second, "Add PPF.")
 
     def test_chat_requires_login_and_a_message(self):
         self.assertEqual(self.client.post("/chat", json={"message": "hi"}).status_code, 401)

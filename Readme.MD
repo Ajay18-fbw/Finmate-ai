@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green.svg)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-19-61dafb.svg)](https://reactjs.org)
-[![Groq](https://img.shields.io/badge/AI-LLaMA%203.3%2070B-orange.svg)](https://groq.com)
+[![Groq](https://img.shields.io/badge/AI-Groq%20GPT--OSS%20120B-orange.svg)](https://groq.com)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/Status-Active%20Development-brightgreen.svg)]()
 
@@ -192,7 +192,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 |---|---|
 | Python 3.12+ | Core language |
 | FastAPI | REST API with request validation and auto-generated docs at `/docs` |
-| Groq API (LLaMA 3.3 70B) | AI chat, stock reports and comparisons |
+| Groq API (GPT-OSS 120B by default, set with `GROQ_MODEL`) | AI chat, stock reports and comparisons |
 | yfinance + Pandas | Market data and indicators (RSI, MACD, moving averages, Bollinger Bands). Prices can be delayed |
 | feedparser | Market news from RSS feeds |
 | SQLite (local) / PostgreSQL (production) | Users, profiles, goals, watchlist, chat history |

@@ -54,9 +54,19 @@ const isOnboardingSkipped = (uid) => { try { return localStorage.getItem(onboard
 const skipOnboarding = (uid) => { try { localStorage.setItem(onboardingKey(uid), "1") } catch { /* best effort: ignore */ } }
 
 const EMPTY_LIST = []
+// Chat errors are always shown in plain English, whatever language the chat is in.
+function chatErrorText(err) {
+  if (!err.response) return "Couldn't reach the FinMate server. Check your internet connection and try again."
+  const { status, data } = err.response
+  if (status === 422) return "That message couldn't be sent. Please keep it under 2,000 characters."
+  if (status === 429) return "Too many messages at once. Please wait a moment and try again."
+  if (typeof data?.detail === "string") return data.detail
+  return "Something went wrong. Please try again."
+}
+
 const WELCOME_MESSAGE = {
   role: "bot",
-  text: "Namaste! 💰 Main FinMate AI hun — aapka personal CA, broker, aur financial advisor.\n\nMujhe batao:\n• Koi stock analyze karna hai?\n• Tax planning chahiye?\n• SIP ya investment advice?\n\nMain specific numbers ke saath advice dunga — sirf theory nahi."
+  text: "Hello! 💰 I'm FinMate AI — your personal CA, broker and financial advisor.\n\nAsk me about:\n• Analysing a stock\n• Tax planning\n• SIPs and investing\n\nI give advice with specific numbers, not just theory. Write in English or Hindi, and I'll reply in the same language."
 }
 // Saved conversation ({role: user|assistant, content}) -> chat bubbles
 const historyToMessages = (conversation) => [
@@ -551,7 +561,7 @@ function AuthScreen({ onAuth, T }) {
 
         <div style={{ textAlign: "center", marginTop: 20 }}>
           <div style={{ fontSize: 12, color: T.textTer }}>
-            Powered by LLaMA 3.3 70B · Data via Yahoo Finance
+            AI by Groq · Data via Yahoo Finance
           </div>
         </div>
       </div>
@@ -809,7 +819,7 @@ function HomePage({ setTab, setInput, chatInputRef, T, watchlist, setWatchlist, 
 
       <Card T={T} style={{ padding: 0, overflow: "hidden" }}>
         <div className="four-col" style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)" }}>
-          {[["60+", "Symbols covered"], ["LLaMA 3.3", "AI model"], [TAX_YEAR_LABEL.replace("Tax year ", ""), "Tax year"], ["Hi / En", "Languages"]].map(([v, l], i) => (
+          {[["60+", "Symbols covered"], ["Groq", "AI engine"], [TAX_YEAR_LABEL.replace("Tax year ", ""), "Tax year"], ["Hi / En", "Languages"]].map(([v, l], i) => (
             <div key={i} style={{ padding: "16px 14px", textAlign: "center", borderRight: i < 3 ? `1px solid ${T.border}` : "none" }}>
               <div style={{ fontSize: 18, fontWeight: 600, color: T.accent, fontFamily: T.mono }}>{v}</div>
               <div style={{ fontSize: 11, color: T.textSub, marginTop: 3 }}>{l}</div>
@@ -838,9 +848,9 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, onClearChat
 
   // Context chips based on last analyzed stock
   const stockCtxChips = lastStockData ? [
-    `${lastStockData.name?.split(" ")[0]} khareedun?`,
-    `${lastStockData.symbol} ka target price kya hai?`,
-    `Stop loss kahan rakhu?`,
+    `Should I buy ${lastStockData.name?.split(" ")[0]}?`,
+    `What's the target price for ${lastStockData.symbol}?`,
+    `Where should I put my stop loss?`,
   ] : []
 
   const generalChips = ["Am I saving enough for my goals?", "Compare tax regimes for me", "How to rebalance portfolio?", "How much emergency fund do I need?"]
@@ -932,7 +942,7 @@ function ChatPage({ messages, input, setInput, loading, sendMessage, onClearChat
           <textarea ref={chatInputRef} value={input}
             onChange={e => { setInput(e.target.value); setRows(Math.min(4, e.target.value.split("\n").length)) }}
             onKeyDown={handleKey}
-            placeholder="Kuch bhi puchho — stock entry level, tax saving, SIP, portfolio review..."
+            placeholder="Ask anything in English or Hindi — stock levels, tax saving, SIP, portfolio review..."
             rows={rows}
             style={{
               flex: 1, padding: "11px 16px", fontSize: 13, resize: "none",
@@ -1473,7 +1483,7 @@ function NewsPage({ T }) {
       const r = await axios.get(`${API}/news/${encodeURIComponent(s)}`)
       if (r.data.articles.length === 0) setError("No news found for this symbol. Try a different one.")
       setArticles(r.data.articles)
-    } catch { setError("News fetch karne mein error aaya. Backend check karo.") }
+    } catch { setError("Couldn't load news right now. Please try again.") }
     finally { setLoading(false) }
   }
 
@@ -1713,7 +1723,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
             {[0,1].map(i => <div key={i} style={{ height: 120, background: `linear-gradient(90deg, ${T.skeletonA} 25%, ${T.skeletonB} 50%, ${T.skeletonA} 75%)`, backgroundSize: "600px 100%", animation: "shimmer 1.4s ease infinite", borderRadius: 12 }} />)}
           </div>
           <div style={{ height: 200, background: `linear-gradient(90deg, ${T.skeletonA} 25%, ${T.skeletonB} 50%, ${T.skeletonA} 75%)`, backgroundSize: "600px 100%", animation: "shimmer 1.4s ease infinite", borderRadius: 12 }} />
-          <div style={{ textAlign: "center", fontSize: 12, color: T.textSub }}>Dono stocks ka data fetch ho raha hai + AI comparison...</div>
+          <div style={{ textAlign: "center", fontSize: 12, color: T.textSub }}>Fetching both stocks and running the AI comparison...</div>
         </div>
       )}
 
@@ -2202,7 +2212,7 @@ function ScreenerPage({ T, analyzeStock, setTab }) {
       setResults(r.data.results)
       setScreened(r.data.screened)
       if (r.data.results.length === 0) setError("No stocks matched your filters. Try adjusting the criteria.")
-    } catch { setError("Screener failed. Backend check karo.") }
+    } catch { setError("The screener couldn't run right now. Please try again.") }
     finally { setLoading(false) }
   }
 
@@ -2565,8 +2575,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       })
       setMessages(p => [...p, { role: "bot", text: r.data.reply }])
     } catch (err) {
-      const detail = err.response?.status === 503 && err.response.data?.detail
-      setMessages(p => [...p, { role: "bot", text: detail ? `⚠️ ${detail}` : "Server se connection nahi ho pa raha. Backend check karo." }])
+      setMessages(p => [...p, { role: "bot", text: `⚠️ ${chatErrorText(err)}` }])
     } finally { setChatLoading(false) }
   }
 
@@ -2589,7 +2598,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     try {
       const r = await axios.post(`${API}/tax`, { annual_salary: parseInt(taxForm.annual_salary) || 0, investments_80c: parseInt(taxForm.investments_80c) || 0, insurance_80d: parseInt(taxForm.insurance_80d) || 0, hra: parseInt(taxForm.hra) || 0 })
       setTaxResult(r.data.result)
-    } catch { alert("Tax calculation error. Check backend.") }
+    } catch { alert("Couldn't calculate tax right now. Please try again.") }
     finally { setTaxLoading(false) }
   }
 
@@ -2601,7 +2610,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         : { mode: "goal", target_amount: parseInt(sipForm.target_amount) || 0, annual_return: parseFloat(sipForm.goal_return) || 12, years: parseInt(sipForm.goal_years) || 10 }
       const r = await axios.post(`${API}/sip`, payload)
       setSipResult(r.data)
-    } catch { alert("SIP calculation error.") }
+    } catch { alert("Couldn't calculate the SIP right now. Please try again.") }
     finally { setSipLoading(false) }
   }
 

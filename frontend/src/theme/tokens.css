@@ -1,0 +1,121 @@
+/* FinMate design tokens.
+   Dark is the default; [data-theme="light"] on <html> switches every colour at once.
+   Pages read these through the T object in theme/themes.js (T.text -> var(--text)). */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg: #070B16;            /* page */
+  --bg2: #0D1324;           /* raised, opaque: menus, inputs, dropdowns */
+  --bg-sub: #0A0F1E;        /* recessed wells inside cards */
+  --bg3: #161D33;           /* hover / selected / tertiary */
+  --glass: rgba(255, 255, 255, 0.045);
+  --glass-b: rgba(255, 255, 255, 0.09);
+  --border-em: rgba(255, 255, 255, 0.16);
+  --nav-bg: rgba(7, 11, 22, 0.72);
+
+  /* text (each passes WCAG AA, 4.5:1, on --bg and --bg2) */
+  --text: #E8ECF6;
+  --sub: #8A94AD;
+  --muted: #747E9A;
+
+  /* brand */
+  --a1: #3B82F6;
+  --a2: #8B5CF6;
+  --a3: #22D3EE;
+  --accent: #3B82F6;        /* links, active text */
+  --accent-hover: #60A5FA;
+
+  /* market colours: always shown with ▲/▼ or words, never colour alone */
+  --up: #16C784;
+  --down: #EA3943;
+  --warn: #F5B84B;
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 10px 30px -10px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 24px 60px -16px rgba(0, 0, 0, 0.75);
+  --chart-grid: rgba(255, 255, 255, 0.05);
+  --chart-text: #8A94AD;
+  --sk-a: rgba(255, 255, 255, 0.05);
+  --sk-b: rgba(255, 255, 255, 0.11);
+  --blob-opacity: 0.38;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #F4F6FB;
+  --bg2: #FFFFFF;
+  --bg-sub: #F1F4F9;
+  --bg3: #E8ECF4;
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-b: rgba(15, 23, 42, 0.09);
+  --border-em: rgba(15, 23, 42, 0.17);
+  --nav-bg: rgba(244, 246, 251, 0.78);
+
+  --text: #0F172A;
+  --sub: #55607A;
+  --muted: #646E88;
+
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+
+  /* darker shades so small text keeps 4.5:1 on white */
+  --up: #047857;
+  --down: #B91C1C;
+  --warn: #B45309;
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 10px 30px -12px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-pop: 0 24px 60px -16px rgba(15, 23, 42, 0.35);
+  --chart-grid: rgba(15, 23, 42, 0.06);
+  --chart-text: #55607A;
+  --sk-a: rgba(15, 23, 42, 0.05);
+  --sk-b: rgba(15, 23, 42, 0.1);
+  --blob-opacity: 0.18;
+}
+
+:root {
+  /* derived colours (same recipe in both themes) */
+  --accent-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-bd: color-mix(in srgb, var(--accent) 35%, transparent);
+  --up-bg: color-mix(in srgb, var(--up) 13%, transparent);
+  --up-bd: color-mix(in srgb, var(--up) 35%, transparent);
+  --down-bg: color-mix(in srgb, var(--down) 13%, transparent);
+  --down-bd: color-mix(in srgb, var(--down) 35%, transparent);
+  --warn-bg: color-mix(in srgb, var(--warn) 14%, transparent);
+  --warn-bd: color-mix(in srgb, var(--warn) 38%, transparent);
+
+  /* brand gradient: logo, active states, glows */
+  --grad: linear-gradient(135deg, var(--a1), var(--a2));
+  /* buttons carry white text, so they use deeper stops (4.5:1 or better) */
+  --grad-btn: linear-gradient(135deg, #2563EB, #7C3AED);
+  --grad-btn-hover: linear-gradient(135deg, #1D4ED8, #6D28D9);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+
+  /* type */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+
+  /* shape and motion */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 150ms;
+  --t-med: 250ms;
+  --blur: blur(16px);
+
+  /* layout */
+  --rail-w: 64px;
+  --rail-w-open: 228px;
+  --topbar-h: 60px;
+  --tabbar-h: 64px;
+}
+
+/* Phones: glass blur costs frames, so surfaces go solid. */
+@media (max-width: 768px) {
+  :root { --blur: none; }
+  [data-theme="dark"], :root:not([data-theme="light"]) { --glass: rgba(18, 25, 45, 0.92); }
+  [data-theme="light"] { --glass: rgba(255, 255, 255, 0.94); }
+}

@@ -45,7 +45,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData, stockRep
           <input value={symbol} onChange={e => setSymbol(e.target.value)} onKeyDown={e => e.key === "Enter" && analyzeStock()}
             placeholder="Search — Apple, Reliance, TCS, Bitcoin, Gold, USD/INR..."
             style={{ width: "100%", padding: "13px 130px 13px 42px", fontSize: 14, border: `1px solid ${T.borderEm}`, borderRadius: 10, background: T.bg, color: T.text, outline: "none", transition: "border-color 0.15s, box-shadow 0.15s" }}
-            onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px ${T.accent}22` }}
+            onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
             onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
           />
           <Btn onClick={() => analyzeStock()} loading={stockLoading} T={T} style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", padding: "7px 16px", fontSize: 12, borderRadius: 7 }}>
@@ -153,7 +153,8 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData, stockRep
                 <button
                   onClick={() => addToWatchlist(stockData.symbol, stockData.name)}
                   title={isWatched(stockData.symbol) ? "Already in watchlist" : "Add to watchlist"}
-                  style={{ fontSize: 16, lineHeight: 1, padding: "2px 6px", borderRadius: 6, border: `1px solid ${T.border}`, background: isWatched(stockData.symbol) ? "#fef9c3" : T.bgSub, cursor: "pointer", transition: "all 0.15s" }}>
+                  aria-label={isWatched(stockData.symbol) ? "Already in watchlist" : "Add to watchlist"}
+                  style={{ fontSize: 16, lineHeight: 1, padding: "2px 6px", borderRadius: 6, border: `1px solid ${T.border}`, background: isWatched(stockData.symbol) ? T.amberBg : T.bgSub, cursor: "pointer", transition: "all 0.15s" }}>
                   {isWatched(stockData.symbol) ? "⭐" : "☆"}
                 </button>
                 {vColors && (

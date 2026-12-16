@@ -1,20 +1,10 @@
 import { useState } from "react"
 
 // ─── Shared primitives ───────────────────────────────────────────
-export function Card({ children, style, onClick, T }) {
-  const [hov, setHov] = useState(false)
+export function Card({ children, style, onClick, className = "" }) {
+  // Glass surface; colours, radius and hover live in theme/base.css (.fm-card).
   return (
-    <div onClick={onClick}
-      onMouseEnter={() => onClick && setHov(true)}
-      onMouseLeave={() => onClick && setHov(false)}
-      style={{
-        background: T.bg, border: `1px solid ${hov ? T.borderEm : T.border}`,
-        borderRadius: 12, padding: "16px 18px",
-        boxShadow: hov ? T.shadow : "none",
-        cursor: onClick ? "pointer" : "default",
-        transition: "border-color 0.15s, box-shadow 0.15s",
-        ...style
-      }}>
+    <div onClick={onClick} className={`fm-card${onClick ? " is-clickable" : ""} ${className}`.trim()} style={style}>
       {children}
     </div>
   )
@@ -35,18 +25,11 @@ export function Badge({ children, color, bg, border, T }) {
   )
 }
 
-export function Btn({ children, onClick, loading, full, style, T }) {
-  const [hov, setHov] = useState(false)
+export function Btn({ children, onClick, loading, full, style, type = "button" }) {
+  // Gradient primary button (theme/base.css .fm-btn); `style` can still override.
   return (
-    <button onClick={onClick} disabled={loading}
-      onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
-      style={{
-        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-        padding: "10px 20px", borderRadius: 8, fontSize: 13, fontWeight: 500,
-        background: loading ? T.textTer : hov ? T.accentHov : T.accent,
-        color: "#fff", width: full ? "100%" : undefined,
-        transition: "background 0.15s", ...style
-      }}>
+    <button type={type} onClick={onClick} disabled={loading} aria-busy={loading || undefined}
+      className="fm-btn" style={{ width: full ? "100%" : undefined, ...style }}>
       {loading ? <ThinkDots /> : children}
     </button>
   )
@@ -71,8 +54,8 @@ export function FInput({ value, onChange, onKeyDown, placeholder, type = "text",
       style={{
         width: "100%", padding: "10px 14px", fontSize: 13,
         border: `1px solid ${foc ? T.accent : T.borderEm}`,
-        boxShadow: foc ? `0 0 0 3px ${T.accent}22` : "none",
-        borderRadius: 8, background: T.bg, color: T.text, outline: "none",
+        boxShadow: foc ? "var(--ring)" : "none",
+        borderRadius: 10, background: T.bg, color: T.text, outline: "none",
         transition: "border-color 0.15s, box-shadow 0.15s",
         ...style
       }}

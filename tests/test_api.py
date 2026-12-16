@@ -184,6 +184,16 @@ class MarketApiTest(ApiTestCase):
         self.assertEqual(r.json()["winner"], "Tata Consultancy Services")
         self.assertEqual(r.json()["sym1"]["symbol"], "INR=X")
 
+    def test_ticker_includes_indian_market_status(self):
+        # The fake yfinance has no prices, so every row falls back to 0; the status still comes.
+        r = self.client.get("/ticker")
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(len(body["data"]), 7)
+        self.assertEqual(body["market"]["market"], "NSE/BSE")
+        self.assertIsInstance(body["market"]["is_open"], bool)
+        self.assertTrue(body["market"]["note"])
+
 
 def ai_reply(text):
     return types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=text))])

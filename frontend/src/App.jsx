@@ -1618,9 +1618,12 @@ function ComparePage({ T, analyzeStock, setTab }) {
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  // Values filled in by a click (quick-compare chip or a suggestion): don't search for them
+  const pickedRef = useRef({ 1: "", 2: "" })
 
   // Autocomplete for sym1
   useEffect(() => {
+    if (sym1 === pickedRef.current[1]) return
     const short = sym1.length < 2
     const t = setTimeout(async () => {
       if (short) { setSug1([]); return }
@@ -1631,6 +1634,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
 
   // Autocomplete for sym2
   useEffect(() => {
+    if (sym2 === pickedRef.current[2]) return
     const short = sym2.length < 2
     const t = setTimeout(async () => {
       if (short) { setSug2([]); return }
@@ -1641,6 +1645,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
 
   const compare = async () => {
     if (!sym1.trim() || !sym2.trim()) return
+    setSug1([]); setSug2([])
     setLoading(true); setResult(null); setError("")
     try {
       const r = await axios.get(`${API}/compare`, { params: { sym1, sym2 } })
@@ -1665,7 +1670,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
       <div style={{ display: "flex", gap: 6, marginBottom: 16, flexWrap: "wrap" }}>
         <span style={{ fontSize: 11, color: T.textTer, alignSelf: "center" }}>Quick compare:</span>
         {presets.map(([a, b], i) => (
-          <button key={i} onClick={() => { setSym1(a); setSym2(b); setSug1([]); setSug2([]) }}
+          <button key={i} onClick={() => { pickedRef.current = { 1: a, 2: b }; setSym1(a); setSym2(b); setSug1([]); setSug2([]) }}
             style={{ padding: "4px 12px", border: `1px solid ${T.border}`, borderRadius: 16, fontSize: 11, color: T.textSub, background: T.bg, cursor: "pointer", transition: "all 0.15s" }}
             onMouseEnter={e => { e.currentTarget.style.borderColor = T.accent; e.currentTarget.style.color = T.accent }}
             onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
@@ -1677,8 +1682,8 @@ function ComparePage({ T, analyzeStock, setTab }) {
       {/* Search inputs */}
       <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
         {[
-          { val: sym1, setVal: setSym1, sug: sug1, setSug: setSug1, placeholder: "Stock 1 — e.g. TCS.NS" },
-          { val: sym2, setVal: setSym2, sug: sug2, setSug: setSug2, placeholder: "Stock 2 — e.g. INFY.NS" },
+          { n: 1, val: sym1, setVal: setSym1, sug: sug1, setSug: setSug1, placeholder: "Stock 1 — e.g. TCS.NS" },
+          { n: 2, val: sym2, setVal: setSym2, sug: sug2, setSug: setSug2, placeholder: "Stock 2 — e.g. INFY.NS" },
         ].map((field, idx) => (
           <div key={idx} style={{ position: "relative" }}>
             <input value={field.val} onChange={e => field.setVal(e.target.value)}
@@ -1691,7 +1696,7 @@ function ComparePage({ T, analyzeStock, setTab }) {
             {field.sug.length > 0 && (
               <div style={{ position: "absolute", top: "100%", left: 0, right: 0, marginTop: 4, background: T.bg, border: `1px solid ${T.borderEm}`, borderRadius: 10, boxShadow: T.shadow, zIndex: 200, overflow: "hidden" }}>
                 {field.sug.map((s, i) => (
-                  <div key={i} onClick={() => { field.setVal(s.symbol); field.setSug([]) }}
+                  <div key={i} onClick={() => { pickedRef.current[field.n] = s.symbol; field.setVal(s.symbol); field.setSug([]) }}
                     style={{ padding: "9px 14px", cursor: "pointer", fontSize: 12, color: T.text, borderBottom: i < field.sug.length - 1 ? `1px solid ${T.border}` : "none", transition: "background 0.1s", display: "flex", justifyContent: "space-between" }}
                     onMouseEnter={e => e.currentTarget.style.background = T.bgSub}
                     onMouseLeave={e => e.currentTarget.style.background = "transparent"}>

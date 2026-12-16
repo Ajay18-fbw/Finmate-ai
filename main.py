@@ -705,17 +705,93 @@ def watchlist_prices(data: dict):
 SCREENER_SYMBOLS = {
     "RELIANCE.NS":"Reliance Industries","TCS.NS":"TCS","INFY.NS":"Infosys",
     "HDFCBANK.NS":"HDFC Bank","ICICIBANK.NS":"ICICI Bank","WIPRO.NS":"Wipro",
-    "TATAMOTORS.NS":"Tata Motors","SBIN.NS":"SBI","BAJFINANCE.NS":"Bajaj Finance",
+    "TMPV.NS":"Tata Motors PV","SBIN.NS":"SBI","BAJFINANCE.NS":"Bajaj Finance",
     "BHARTIARTL.NS":"Airtel","ASIANPAINT.NS":"Asian Paints","MARUTI.NS":"Maruti Suzuki",
     "HINDUNILVR.NS":"HUL","ITC.NS":"ITC","SUNPHARMA.NS":"Sun Pharma",
     "KOTAKBANK.NS":"Kotak Bank","ADANIENT.NS":"Adani Enterprises","ONGC.NS":"ONGC",
-    "NTPC.NS":"NTPC","ZOMATO.NS":"Zomato","NYKAA.NS":"Nykaa","DMART.NS":"DMart",
+    "NTPC.NS":"NTPC","ETERNAL.NS":"Eternal (Zomato)","NYKAA.NS":"Nykaa","DMART.NS":"DMart",
     "AAPL":"Apple","MSFT":"Microsoft","GOOGL":"Alphabet","AMZN":"Amazon",
     "TSLA":"Tesla","META":"Meta","NVDA":"NVIDIA","NFLX":"Netflix","UBER":"Uber",
     "BTC-USD":"Bitcoin","ETH-USD":"Ethereum","DOGE-USD":"Dogecoin",
     "GC=F":"Gold","SI=F":"Silver","CL=F":"Crude Oil",
     "^NSEI":"Nifty 50","^BSESN":"Sensex","^GSPC":"S&P 500","^IXIC":"Nasdaq",
 }
+
+_SCREEN_CACHE = {"at": 0.0, "rows": []}
+SCREEN_CACHE_SECONDS = 600            # market data for 41 symbols: refresh at most every 10 min
+
+
+def _screen_asset_type(symbol: str) -> str:
+    s = symbol.upper()
+    if s.endswith("=F"):     return "commodity"
+    if s.endswith("-USD"):   return "crypto"
+    if s.startswith("^"):    return "index"
+    return "stock"
+
+
+def _screen_currency(symbol: str) -> str:
+    s = symbol.upper()
+    return "INR" if s.endswith((".NS", ".BO")) or s in ("^NSEI", "^BSESN") else "USD"
+
+
+def _screen_row(symbol: str, name: str, close, pe):
+    """Indicators for one symbol from its daily closes (oldest first)."""
+    close = close.dropna()
+    if len(close) < 30:
+        return None
+    prev, last = float(close.iloc[-2]), float(close.iloc[-1])
+    delta = close.diff()
+    gain  = delta.where(delta > 0, 0).rolling(14).mean().iloc[-1]
+    loss  = -delta.where(delta < 0, 0).rolling(14).mean().iloc[-1]
+    rsi   = 100.0 if not loss else 100 - 100 / (1 + gain / loss)
+    macd  = close.ewm(span=12).mean() - close.ewm(span=26).mean()
+    ma200 = close.rolling(200).mean().iloc[-1] if len(close) >= 200 else None
+    values = [last, prev, rsi, float(close.iloc[0])]
+    if any(math.isnan(v) for v in values) or not prev or not close.iloc[0]:
+        return None
+    return {"symbol": symbol, "name": name, "price": round(last, 2), "currency": _screen_currency(symbol),
+            "rsi": round(rsi, 2), "pe": pe,
+            "change_1d": round((last - prev) / prev * 100, 2),
+            "change_1y": round((last - float(close.iloc[0])) / float(close.iloc[0]) * 100, 2),
+            "macd": "Bullish" if macd.iloc[-1] > macd.ewm(span=9).mean().iloc[-1] else "Bearish",
+            "trend": "Uptrend" if (ma200 is not None and last > ma200) else "Downtrend",
+            "asset_type": _screen_asset_type(symbol)}
+
+
+def _screen_all():
+    """All screener rows: one batched price download plus parallel P/E lookups (~10 s), cached."""
+    import concurrent.futures, time
+    if _SCREEN_CACHE["rows"] and time.time() - _SCREEN_CACHE["at"] < SCREEN_CACHE_SECONDS:
+        return _SCREEN_CACHE["rows"]
+    symbols = list(SCREENER_SYMBOLS)
+    data = yf.download(symbols, period="1y", group_by="ticker", threads=True,
+                       progress=False, auto_adjust=False)
+
+    def pe_ratio(symbol):
+        if _screen_asset_type(symbol) != "stock":
+            return symbol, None
+        try:
+            pe = yf.Ticker(symbol).info.get("trailingPE")
+            return symbol, round(float(pe), 2) if pe else None
+        except Exception:
+            return symbol, None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        pes = dict(ex.map(pe_ratio, symbols))
+
+    rows, have = [], set(data.columns.get_level_values(0)) if len(data.columns) else set()
+    for symbol, name in SCREENER_SYMBOLS.items():
+        try:
+            row = _screen_row(symbol, name, data[symbol]["Close"], pes.get(symbol)) if symbol in have else None
+        except Exception:
+            logger.exception("Screener row failed for %s", symbol)
+            row = None
+        if row:
+            rows.append(row)
+    if rows:
+        _SCREEN_CACHE.update(at=time.time(), rows=rows)
+    return rows
+
 
 @app.get("/screener")
 def screener(
@@ -725,56 +801,7 @@ def screener(
     min_1d:float=-999, max_1d:float=9999,
     macd_signal:str="any", trend:str="any", asset_type:str="all",
 ):
-    import concurrent.futures
-
-    def fetch_quick(symbol_name):
-        symbol, name = symbol_name
-        try:
-            ticker = yf.Ticker(symbol)
-            fast   = ticker.fast_info
-            hist   = ticker.history(period="1y")
-            if hist.empty or len(hist) < 2:
-                return None
-            close    = hist["Close"]
-            price_1d = round(((close.iloc[-1]-close.iloc[-2])/close.iloc[-2])*100, 2)
-            price_1y = round(((close.iloc[-1]-close.iloc[0]) /close.iloc[0]) *100, 2)
-            delta    = close.diff()
-            gain     = delta.where(delta>0,0).rolling(14).mean()
-            loss     = -delta.where(delta<0,0).rolling(14).mean()
-            rsi      = round(100-(100/(1+gain/loss)).iloc[-1], 2)
-            ema12    = close.ewm(span=12).mean()
-            ema26    = close.ewm(span=26).mean()
-            macd     = ema12-ema26
-            sig      = macd.ewm(span=9).mean()
-            macd_sig = "Bullish" if macd.iloc[-1]>sig.iloc[-1] else "Bearish"
-            ma200    = close.rolling(200).mean().iloc[-1] if len(close)>=200 else None
-            current  = round(float(fast.last_price), 2)
-            trend_v  = "Uptrend" if (ma200 and current>ma200) else "Downtrend"
-            pe = None
-            try:
-                info = ticker.info
-                pe   = info.get("trailingPE")
-                if pe: pe = round(float(pe), 2)
-            except: pass
-            s = symbol.upper()
-            if s.endswith("=F"):      atype="commodity"
-            elif s.endswith("-USD"):  atype="crypto"
-            elif s.startswith("^"):   atype="index"
-            elif s.endswith(".NS") or s.endswith(".BO"): atype="stock"
-            else: atype="stock"
-            return {"symbol":symbol,"name":name,"price":current,
-                    "currency":getattr(fast,"currency","USD"),
-                    "rsi":rsi,"pe":pe,"change_1d":price_1d,"change_1y":price_1y,
-                    "macd":macd_sig,"trend":trend_v,"asset_type":atype}
-        except:
-            return None
-
-    items, results = list(SCREENER_SYMBOLS.items()), []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
-        futures = {ex.submit(fetch_quick, item): item for item in items}
-        for future in concurrent.futures.as_completed(futures):
-            r = future.result()
-            if r: results.append(r)
+    results = _screen_all()
 
     filtered = []
     for r in results:

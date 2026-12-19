@@ -1,7 +1,8 @@
-import { lazy, Suspense, useId, useState } from "react"
+import { lazy, Suspense, useState } from "react"
 import { RefreshCw, Search, Star } from "lucide-react"
 import { RsiGauge } from "../components/charts/RsiGauge"
 import { EmptyState } from "../components/ui/EmptyState"
+import { SymbolCombobox } from "../components/ui/SymbolCombobox"
 import { FormattedText } from "../features/chat/FormattedText"
 import { reportLevels } from "../features/stocks/reportLevels"
 import { VERDICT_CLASS, compact, compactMoney, currencySymbol, fmt, getVerdict, isNum, pct, ratioPct } from "../lib/format"
@@ -28,52 +29,15 @@ const STYLES = [
 ]
 const upDown = (v) => (parseFloat(v) >= 0 ? "up" : "down")
 
-// Search box with an accessible autocomplete list (arrow keys, Enter, Escape).
 function StockSearch({ symbol, setSymbol, suggestions, analyzeStock, loading }) {
-  const listId = useId()
-  const [nav, setNav] = useState({ list: null, idx: -1 })
-  const [dismissed, setDismissed] = useState(null)
-  const idx = nav.list === suggestions ? nav.idx : -1
-  const open = suggestions.length > 0 && dismissed !== suggestions
-  const n = suggestions.length
-
-  const move = (d) => setNav({ list: suggestions, idx: idx === -1 && d < 0 ? n - 1 : (idx + d + n) % n })
-  const onKey = (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!n) return
-      e.preventDefault()
-      if (!open) { setDismissed(null); return }
-      move(e.key === "ArrowDown" ? 1 : -1)
-    } else if (e.key === "Enter" && open && idx >= 0) {
-      e.preventDefault(); analyzeStock(suggestions[idx].symbol)
-    } else if (e.key === "Escape" && open) {
-      e.preventDefault(); setDismissed(suggestions)
-    }
-  }
-
   return (
-    <form className={styles.search} role="search" onSubmit={e => { e.preventDefault(); analyzeStock() }}>
-      <label htmlFor="stock-search" className="sr-only">Search a stock, index, crypto, currency or commodity</label>
-      <Search size={18} className={styles.searchIcon} aria-hidden="true" />
-      <input id="stock-search" className={`fm-input ${styles.searchInput}`} value={symbol} autoComplete="off" spellCheck={false}
-        onChange={e => { setSymbol(e.target.value); setDismissed(null) }} onKeyDown={onKey}
-        onBlur={() => setDismissed(suggestions)} onFocus={() => setDismissed(null)}
-        role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
-        aria-activedescendant={open && idx >= 0 ? `${listId}-${idx}` : undefined}
-        placeholder="Apple, Reliance, TCS, Bitcoin, Gold, USD/INR…" />
-      <button type="submit" className={`fm-btn ${styles.searchBtn}`} disabled={loading}>{loading ? "Analysing…" : "Analyse"}</button>
-      {open && (
-        <ul id={listId} role="listbox" className={styles.suggest} aria-label="Matching assets">
-          {suggestions.map((s, i) => (
-            <li key={s.symbol} id={`${listId}-${i}`} role="option" aria-selected={i === idx}
-              className={`${styles.option} ${i === idx ? styles.optionOn : ""}`}
-              onMouseDown={e => e.preventDefault()} onClick={() => analyzeStock(s.symbol)}>
-              <span className={styles.optName}>{s.name}</span>
-              <span className={styles.optTags}><span className={`num ${styles.tag}`}>{s.symbol}</span>{s.exchange && <span className={styles.tagEx}>{s.exchange}</span>}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+    <form role="search" onSubmit={e => { e.preventDefault(); analyzeStock() }}>
+      <SymbolCombobox id="stock-search" label="Search a stock, index, crypto, currency or commodity" className={styles.search}
+        value={symbol} onChange={setSymbol} suggestions={suggestions} onPick={s => analyzeStock(s.symbol)}
+        inputClassName={styles.searchInput} placeholder="Apple, Reliance, TCS, Bitcoin, Gold, USD/INR…"
+        icon={<Search size={18} className={styles.searchIcon} aria-hidden="true" />}>
+        <button type="submit" className={`fm-btn ${styles.searchBtn}`} disabled={loading}>{loading ? "Analysing…" : "Analyse"}</button>
+      </SymbolCombobox>
     </form>
   )
 }

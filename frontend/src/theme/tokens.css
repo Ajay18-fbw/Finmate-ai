@@ -95,6 +95,7 @@
   /* buttons carry white text, so they use deeper stops (4.5:1 or better) */
   --grad-btn: linear-gradient(135deg, #2563EB, #7C3AED);
   --grad-btn-hover: linear-gradient(135deg, #1D4ED8, #6D28D9);
+  --on-grad: #FFFFFF;      /* text and icons on the gradients */
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
 
   /* type */

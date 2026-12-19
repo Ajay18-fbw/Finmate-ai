@@ -1,22 +1,10 @@
 .page { max-width: 1080px; }
 
 /* Search */
-.search { position: relative; display: flex; align-items: center; margin-bottom: 16px; z-index: 5; }
+.search { display: flex; align-items: center; margin-bottom: 16px; z-index: 5; }
 .searchIcon { position: absolute; left: 16px; color: var(--muted); pointer-events: none; }
 .searchInput { padding: 15px 128px 15px 46px; font-size: 15px; border-radius: 14px; background: var(--glass); backdrop-filter: blur(14px); }
 .searchBtn { position: absolute; right: 6px; padding: 9px 18px; font-size: 14px; border-radius: 10px; }
-.suggest {
-  position: absolute; top: calc(100% + 6px); left: 0; right: 0; list-style: none; padding: 6px; margin: 0;
-  background: var(--bg2); border: 1px solid var(--border-em); border-radius: 14px; box-shadow: var(--shadow-pop);
-  max-height: 340px; overflow-y: auto; animation: pop 0.16s ease-out;
-}
-.option { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; cursor: pointer; }
-.option:hover, .optionOn { background: var(--bg3); }
-.optName { font-size: 14px; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.optTags { display: flex; gap: 6px; flex: none; }
-.tag, .tagEx { font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--glass); border: 1px solid var(--glass-b); color: var(--sub); }
-.tagEx { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-bd); }
-@keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
 
 /* Picks */
 .picks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
@@ -111,4 +99,3 @@
   .styleHead { margin-right: 0; }
   .levels { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) { .suggest { animation: none; } }

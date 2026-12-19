@@ -358,9 +358,9 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
           </StockRoute>} />
         <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} T={T} />} />
         <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} T={T} />} />
-        <Route path="/news" element={<NewsPage T={T} />} />
-        <Route path="/compare" element={<ComparePage T={T} analyzeStock={analyzeStock} setTab={setTab} />} />
-        <Route path="/screener" element={<ScreenerPage T={T} analyzeStock={analyzeStock} setTab={setTab} />} />
+        <Route path="/news" element={<NewsPage />} />
+        <Route path="/compare" element={<ComparePage />} />
+        <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/profile" element={(profile
         ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} T={T} watchlist={watchlist} analyzeStock={analyzeStock} setTab={setTab} />
         : <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>

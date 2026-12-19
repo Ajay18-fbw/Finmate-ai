@@ -36,6 +36,8 @@
 .verdict { display: flex; flex-direction: column; gap: 12px; }
 .vHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .vHead h2 { font-size: 15px; font-weight: 600; }
+.vActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.action { font-size: 13px; padding: 7px 12px; gap: 6px; }
 .verdict :global(.md) { font-size: 14px; line-height: 1.75; }
 .more { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--glass-b); }
 .more :global(.btn-ghost) { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

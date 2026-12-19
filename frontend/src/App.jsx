@@ -283,8 +283,9 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
   const calculateTax = async () => {
     setTaxLoading(true); setTaxResult(null)
     try {
-      const r = await axios.post(`${API}/tax`, { annual_salary: parseInt(taxForm.annual_salary) || 0, investments_80c: parseInt(taxForm.investments_80c) || 0, insurance_80d: parseInt(taxForm.insurance_80d) || 0, hra: parseInt(taxForm.hra) || 0 })
-      setTaxResult(r.data.result)
+      const inputs = { annual_salary: parseInt(taxForm.annual_salary) || 0, investments_80c: parseInt(taxForm.investments_80c) || 0, insurance_80d: parseInt(taxForm.insurance_80d) || 0, hra: parseInt(taxForm.hra) || 0 }
+      const r = await axios.post(`${API}/tax`, inputs)
+      setTaxResult({ ...r.data.result, inputs })   // the PDF lists what was entered
     } catch { toast.error("Couldn't calculate tax right now. Please try again.") }
     finally { setTaxLoading(false) }
   }

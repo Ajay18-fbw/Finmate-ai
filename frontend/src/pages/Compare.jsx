@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
 import axios from "axios"
-import { ArrowRight, Trophy } from "lucide-react"
+import { ArrowRight, FileDown, Trophy } from "lucide-react"
 import { EmptyState } from "../components/ui/EmptyState"
 import { SymbolCombobox } from "../components/ui/SymbolCombobox"
 import { FormattedText } from "../features/chat/FormattedText"
+import { COMPARE_METRICS, betterSide, isWinner as pickedByAi } from "../features/compare/metrics"
+import { downloadBlob, exportName } from "../features/export/download"
+import { useExport } from "../features/export/useExport"
 import { API } from "../lib/api"
 import { currencySymbol, fmt, isNum, pct } from "../lib/format"
 import styles from "./Compare.module.css"
@@ -13,21 +16,21 @@ import styles from "./Compare.module.css"
 const PRESETS = [["TCS.NS", "INFY.NS"], ["RELIANCE.NS", "HDFCBANK.NS"], ["BTC-USD", "ETH-USD"], ["AAPL", "MSFT"]]
 const short = (s) => s.replace(".NS", "").replace("-USD", "")
 
+const upDown = (v) => (isNum(v) ? (Number(v) >= 0 ? "up" : "down") : "")
+
 // One row of the comparison: the better side (if the metric has one) gets a ✓ and a tint.
-function MetricRow({ label, v1, v2, show = (v) => v ?? "—", better, cls }) {
-  const n1 = parseFloat(v1), n2 = parseFloat(v2)
-  const valid = better && isNum(n1) && isNum(n2) && n1 !== n2
-  const w1 = valid && (better === "higher" ? n1 > n2 : n1 < n2)
-  const w2 = valid && !w1
+function MetricRow({ m, d1, d2 }) {
+  const v1 = m.get(d1), v2 = m.get(d2), b = betterSide(m, v1, v2)
+  const show = m.signed ? pct : (m.show || ((v) => v ?? "—"))
+  const cls = (v) => (m.signed ? upDown(v) : "")
   return (
     <tr>
-      <td className={`num ${w1 ? styles.win : ""} ${cls?.(v1) || ""}`}>{show(v1)}{w1 && <span className={styles.tick}> ✓<span className="sr-only"> better</span></span>}</td>
-      <th scope="row">{label}</th>
-      <td className={`num ${w2 ? styles.win : ""} ${cls?.(v2) || ""}`}>{w2 && <span className={styles.tick}>✓<span className="sr-only"> better</span> </span>}{show(v2)}</td>
+      <td className={`num ${b === 1 ? styles.win : ""} ${cls(v1)}`}>{show(v1)}{b === 1 && <span className={styles.tick}> ✓<span className="sr-only"> better</span></span>}</td>
+      <th scope="row">{m.label}</th>
+      <td className={`num ${b === 2 ? styles.win : ""} ${cls(v2)}`}>{b === 2 && <span className={styles.tick}>✓<span className="sr-only"> better</span> </span>}{show(v2)}</td>
     </tr>
   )
 }
-const upDown = (v) => (isNum(v) ? (Number(v) >= 0 ? "up" : "down") : "")
 
 // Autocomplete for one side. Values filled by a click (a chip or a suggestion) aren't searched again.
 function useSuggestions(value, picked) {
@@ -72,7 +75,14 @@ export function ComparePage() {
   }
 
   const d1 = result?.sym1?.data, d2 = result?.sym2?.data
-  const isWinner = (d) => !!(result?.winner && d?.name && result.winner.toLowerCase().includes(d.name.toLowerCase().split(" ")[0]))
+  const isWinner = (d) => pickedByAi(result?.winner, d)
+  const [exporting, runExport] = useExport()
+  const prefetchPdf = () => { import("../features/export/pdf") }
+  const downloadPdf = () => runExport("pdf", async () => {
+    const { comparePdf } = await import("../features/export/pdf")
+    downloadBlob(await comparePdf({ sym1: result.sym1?.symbol || sym1, sym2: result.sym2?.symbol || sym2, d1, d2, winner: result.winner, verdict: result.verdict }),
+      exportName([short(result.sym1?.symbol || sym1), "vs", short(result.sym2?.symbol || sym2)], "pdf"))
+  }, { ok: "PDF downloaded", fail: "Couldn't make the PDF. Please try again." })
   const open = (s) => navigate(`/stocks/${encodeURIComponent(s)}`)
 
   return (
@@ -135,14 +145,7 @@ export function ComparePage() {
             <table className={styles.table}>
               <thead><tr><th scope="col">{d1.name?.split(" ")[0]}</th><th scope="col">Metric</th><th scope="col">{d2.name?.split(" ")[0]}</th></tr></thead>
               <tbody>
-                <MetricRow label="RSI" v1={d1.rsi} v2={d2.rsi} show={v => isNum(v) ? Number(v).toFixed(1) : "—"} better="lower" />
-                <MetricRow label="1-year return" v1={d1.price_change_1y} v2={d2.price_change_1y} show={pct} better="higher" cls={upDown} />
-                <MetricRow label="1-month return" v1={d1.price_change_1m} v2={d2.price_change_1m} show={pct} better="higher" cls={upDown} />
-                <MetricRow label="P/E ratio" v1={d1.pe_ratio} v2={d2.pe_ratio} show={fmt} better="lower" />
-                <MetricRow label="MA 50" v1={d1.ma50} v2={d2.ma50} show={fmt} />
-                <MetricRow label="52-week high" v1={d1["52w_high"]} v2={d2["52w_high"]} show={fmt} />
-                <MetricRow label="MACD" v1={d1.macd_signal} v2={d2.macd_signal} />
-                <MetricRow label="Trend" v1={d1.trend} v2={d2.trend} />
+                {COMPARE_METRICS.map(m => <MetricRow key={m.label} m={m} d1={d1} d2={d2} />)}
               </tbody>
             </table>
           </section>
@@ -150,7 +153,12 @@ export function ComparePage() {
           <section className={`fm-card ${styles.verdict}`} aria-labelledby="cmp-verdict">
             <div className={styles.vHead}>
               <h2 id="cmp-verdict">AI comparison verdict</h2>
-              {result.winner && <span className="pill up"><Trophy size={13} aria-hidden="true" /> {result.winner}</span>}
+              <div className={styles.vActions}>
+                {result.winner && <span className="pill up"><Trophy size={13} aria-hidden="true" /> {result.winner}</span>}
+                <button type="button" className={`btn-ghost ${styles.action}`} onClick={downloadPdf} onPointerEnter={prefetchPdf} onFocus={prefetchPdf} disabled={!!exporting}>
+                  <FileDown size={15} aria-hidden="true" /> {exporting === "pdf" ? "Making PDF…" : "Download PDF"}
+                </button>
+              </div>
             </div>
             <div className="md"><FormattedText text={result.verdict} /></div>
             <div className={styles.more}>

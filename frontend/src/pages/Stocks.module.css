@@ -57,6 +57,9 @@
 /* Cards */
 .cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .cardHead h3 { font-size: 15px; font-weight: 600; }
+.reportHead { flex-wrap: wrap; }
+.reportActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.action { font-size: 13px; padding: 7px 12px; gap: 6px; }
 .range { font-size: 12px; padding: 5px 10px; border-radius: 8px; background: var(--glass); border: 1px solid var(--glass-b); color: var(--sub); }
 .muted { color: var(--sub); font-size: 13px; padding: 20px 0; }
 .rows { display: flex; flex-direction: column; }

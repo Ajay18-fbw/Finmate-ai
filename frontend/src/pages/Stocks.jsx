@@ -1,9 +1,12 @@
 import { lazy, Suspense, useState } from "react"
-import { RefreshCw, Search, Star } from "lucide-react"
+import { FileDown, RefreshCw, Search, Star } from "lucide-react"
 import { RsiGauge } from "../components/charts/RsiGauge"
 import { EmptyState } from "../components/ui/EmptyState"
 import { SymbolCombobox } from "../components/ui/SymbolCombobox"
 import { FormattedText } from "../features/chat/FormattedText"
+import { ShareButton } from "../features/export/ShareButton"
+import { downloadBlob, exportName } from "../features/export/download"
+import { useExport } from "../features/export/useExport"
 import { reportLevels } from "../features/stocks/reportLevels"
 import { VERDICT_CLASS, compact, compactMoney, currencySymbol, fmt, getVerdict, isNum, pct, ratioPct } from "../lib/format"
 import styles from "./Stocks.module.css"
@@ -75,6 +78,12 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
     && String(d.searched || "").trim().toUpperCase() !== d.resolved.symbol.toUpperCase()
     ? `Showing ${d.resolved.name} (${d.resolved.symbol}) for “${d.searched}”.` : null
   const styleChanged = d && d.trading_style && d.trading_style !== tradingStyle
+  const [exporting, runExport] = useExport()
+  const prefetchPdf = () => { import("../features/export/pdf") }
+  const downloadPdf = () => runExport("pdf", async () => {
+    const { stockReportPdf } = await import("../features/export/pdf")
+    downloadBlob(await stockReportPdf({ d, report: stockReport, levels, verdict }), exportName([d.symbol], "pdf"))
+  }, { ok: "PDF downloaded", fail: "Couldn't make the PDF. Please try again." })
 
   return (
     <div className={`page fade-in ${styles.page}`}>
@@ -232,9 +241,15 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
           {/* AI report */}
           {stockReport && (
             <section className={`fm-card ${styles.report}`} aria-labelledby="report-title">
-              <div className={styles.cardHead}>
+              <div className={`${styles.cardHead} ${styles.reportHead}`}>
                 <h3 id="report-title">AI analysis report</h3>
-                {verdict && <span className={`pill ${vClass}`}>▶ {verdict.text}</span>}
+                <div className={styles.reportActions}>
+                  {verdict && <span className={`pill ${vClass}`}>▶ {verdict.text}</span>}
+                  <button type="button" className={`btn-ghost ${styles.action}`} onClick={downloadPdf} onPointerEnter={prefetchPdf} onFocus={prefetchPdf} disabled={!!exporting}>
+                    <FileDown size={15} aria-hidden="true" /> {exporting === "pdf" ? "Making PDF…" : "Download PDF"}
+                  </button>
+                  <ShareButton d={d} verdict={verdict} levels={levels} className={styles.action} />
+                </div>
               </div>
               {levels.length > 0 && (
                 <dl className={styles.levels}>

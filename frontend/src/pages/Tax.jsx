@@ -1,7 +1,9 @@
 import { useId } from "react"
-import { CheckCircle2 } from "lucide-react"
+import { CheckCircle2, FileDown } from "lucide-react"
 import { Counter } from "../components/ui/Counter"
 import { EmptyState } from "../components/ui/EmptyState"
+import { downloadBlob, exportName } from "../features/export/download"
+import { useExport } from "../features/export/useExport"
 import { TAX_YEAR_LABEL, inr } from "../lib/format"
 import styles from "./Tax.module.css"
 
@@ -15,6 +17,12 @@ const FIELDS = [
 
 export function TaxPage({ taxForm, setTaxForm, taxResult: r, taxLoading, calculateTax }) {
   const id = useId()
+  const [exporting, runExport] = useExport()
+  const prefetchPdf = () => { import("../features/export/pdf") }
+  const downloadPdf = () => runExport("pdf", async () => {
+    const { taxPdf } = await import("../features/export/pdf")
+    downloadBlob(await taxPdf(r), exportName(["tax", r.financial_year || ""], "pdf"))
+  }, { ok: "PDF downloaded", fail: "Couldn't make the PDF. Please try again." })
   const max = Math.max(r?.old_regime_tax || 0, r?.new_regime_tax || 0, 1)
   const tie = r && r.old_regime_tax === r.new_regime_tax
   const regimes = r ? [
@@ -54,6 +62,9 @@ export function TaxPage({ taxForm, setTaxForm, taxResult: r, taxLoading, calcula
                 {r.you_save > 0
                   ? <p className={styles.save}>You save <Counter value={r.you_save} format={inr} className={styles.saveNum} /> a year</p>
                   : <p className={styles.save}>Both regimes cost the same. The new regime needs no investment proofs.</p>}
+                <button type="button" className={`btn-ghost ${styles.pdf}`} onClick={downloadPdf} onPointerEnter={prefetchPdf} onFocus={prefetchPdf} disabled={!!exporting}>
+                  <FileDown size={15} aria-hidden="true" /> {exporting === "pdf" ? "Making PDF…" : "Download PDF"}
+                </button>
               </section>
 
               <section className="fm-card" aria-labelledby={`${id}-cmp`}>

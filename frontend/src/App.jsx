@@ -321,11 +321,12 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     return (
       <div style={{ minHeight: "100vh" }}>
         {backdrop}
-        <button onClick={toggleTheme} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          style={{ position: "fixed", top: 16, right: 16, zIndex: 999, width: 38, height: 38, display: "grid", placeItems: "center", borderRadius: 11, border: `1px solid ${T.border}`, background: "var(--glass)", color: T.text }}>
+        <button onClick={toggleTheme} className="icon-btn" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          style={{ position: "fixed", top: 16, right: 16, zIndex: 20 }}>
           {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
-        <AuthScreen onAuth={handleAuth} T={T} />
+        <AuthScreen onAuth={handleAuth} />
         {toaster}
       </div>
     )
@@ -337,7 +338,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       {backdrop}
 
       {/* First-login setup wizard */}
-      {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} T={T} />}
+      {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} />}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={(to) => navigate(to)}
         theme={theme} onToggleTheme={toggleTheme} onSignOut={logout}

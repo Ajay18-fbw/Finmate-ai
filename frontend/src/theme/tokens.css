@@ -26,6 +26,7 @@
   --a2: #8B5CF6;
   --a3: #22D3EE;
   --a3-text: #22D3EE;   /* cyan for small text (section labels) */
+  --grad-text: linear-gradient(135deg, #3B82F6, #8B5CF6);
   --accent: #3B82F6;        /* links, active text */
   --accent-hover: #60A5FA;
 
@@ -45,6 +46,7 @@
 
 [data-theme="light"] {
   --a3-text: #0E7490;   /* the demo's cyan is too pale for text on white */
+  --grad-text: linear-gradient(135deg, #2563EB, #7C3AED);   /* deeper, so gradient words stay readable on white */
   color-scheme: light;
 
   --bg: #F4F6FB;

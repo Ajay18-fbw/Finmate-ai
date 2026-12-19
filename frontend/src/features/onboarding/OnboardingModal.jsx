@@ -1,47 +1,52 @@
-import { useState } from "react"
-import { Btn } from "../../components/ui/primitives"
+import { useEffect, useId, useRef, useState } from "react"
+import { Counter } from "../../components/ui/Counter"
+import { useTilt } from "../../hooks/useTilt"
 import { inr } from "../../lib/format"
+import styles from "./OnboardingModal.module.css"
 
-// ─── SETUP WIZARD (first login) ───────────────────────────────────
+// ─── SETUP WIZARD (first login, or rerun from Profile) ───────────
 // Asks for the numbers the AI needs, so advice uses the user's real income,
 // expenses, risk appetite and goals instead of guesses.
 const RISK_CHOICES = [
-  { key: "conservative", icon: "🛡️", label: "Conservative", desc: "Capital protection first. FD, PPF, debt funds." },
-  { key: "moderate",     icon: "⚖️", label: "Moderate",     desc: "Balanced mix of equity and debt." },
-  { key: "aggressive",   icon: "🚀", label: "Aggressive",   desc: "Maximum growth. Stocks, small-cap. High risk." },
+  { key: "conservative", icon: "🛡️", label: "Conservative", desc: "Capital protection first. FD, PPF, debt funds.", c: "var(--up)" },
+  { key: "moderate",     icon: "⚖️", label: "Moderate",     desc: "Balanced mix of equity and debt.", c: "var(--a1)" },
+  { key: "aggressive",   icon: "🚀", label: "Aggressive",   desc: "Maximum growth. Stocks, small-cap. High risk.", c: "var(--a2)" },
 ]
 const STYLE_CHOICES = [
-  { key: "intraday",   icon: "⚡", label: "Intraday",   desc: "Same day" },
-  { key: "swing",      icon: "🔄", label: "Swing",      desc: "2–10 days" },
-  { key: "positional", icon: "📅", label: "Positional", desc: "Weeks to months" },
-  { key: "longterm",   icon: "🌱", label: "Long-term",  desc: "1+ year" },
+  { key: "intraday",   icon: "⚡", label: "Intraday",   desc: "Same day", c: "var(--warn)" },
+  { key: "swing",      icon: "🔄", label: "Swing",      desc: "2–10 days", c: "var(--a1)" },
+  { key: "positional", icon: "📅", label: "Positional", desc: "Weeks to months", c: "var(--a2)" },
+  { key: "longterm",   icon: "🌱", label: "Long-term",  desc: "1+ year", c: "var(--up)" },
 ]
+const TITLES = ["Your monthly money", "Your risk appetite", "How you invest in stocks", "Your first goal (optional)"]
 
-function ChoiceCard({ selected, onClick, icon, label, desc, T }) {
+// A radio option drawn as a tilt card; a real radio input keeps arrow keys working.
+function ChoiceCard({ name, value, checked, onChange, icon, label, desc, c }) {
+  const ref = useTilt(8)
   return (
-    <div onClick={onClick}
-      style={{ padding: "12px 14px", borderRadius: 10, cursor: "pointer", border: `2px solid ${selected ? T.accent : T.border}`, background: selected ? T.accentBg : T.bgSub, transition: "all 0.15s", display: "flex", alignItems: "flex-start", gap: 10 }}>
-      <span style={{ fontSize: 20 }}>{icon}</span>
-      <div>
-        <div style={{ fontSize: 13, fontWeight: 600, color: selected ? T.accent : T.text, marginBottom: 2 }}>{label}</div>
-        <div style={{ fontSize: 12, color: T.textSub, lineHeight: 1.5 }}>{desc}</div>
-      </div>
+    <label ref={ref} className={`tilt ${styles.choice} ${checked ? styles.checked : ""}`} style={{ "--c": c }}>
+      <input type="radio" name={name} value={value} checked={checked} onChange={() => onChange(value)} className={styles.radio} />
+      <span className="shine" aria-hidden="true" />
+      <span className={styles.choiceIcon} aria-hidden="true">{icon}</span>
+      <span>
+        <span className={styles.choiceLabel}>{label}</span>
+        <span className={styles.choiceDesc}>{desc}</span>
+      </span>
+    </label>
+  )
+}
+
+function NumberField({ id, label, value, onChange, placeholder }) {
+  return (
+    <div className="fm-field">
+      <label className="fm-label" htmlFor={id}>{label}</label>
+      <input id={id} className="fm-input num" type="number" min="0" inputMode="numeric" value={value} placeholder={placeholder}
+        onChange={e => onChange(e.target.value)} />
     </div>
   )
 }
 
-function NumberField({ label, value, onChange, placeholder, T }) {
-  return (
-    <div>
-      <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{label}</label>
-      <input type="number" min="0" inputMode="numeric" value={value} placeholder={placeholder}
-        onChange={e => onChange(e.target.value)}
-        style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }} />
-    </div>
-  )
-}
-
-export function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
+export function OnboardingModal({ name, initial, onFinish, onSkip }) {
   const [step, setStep]       = useState(0)
   const [salary, setSalary]   = useState(initial.salary ? String(initial.salary) : "")
   const [expenses, setExp]    = useState(initial.expenses ? String(initial.expenses) : "")
@@ -52,15 +57,33 @@ export function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
   const [goalYear, setGYear]  = useState(String(new Date().getFullYear() + 5))
   const [saving, setSaving]   = useState(false)
   const [error, setError]     = useState("")
+  const dialog = useRef(null)
+  const id = useId()
+
+  // Native <dialog>: focus stays inside and the rest of the page is inert.
+  useEffect(() => {
+    const d = dialog.current
+    if (d && !d.open) d.showModal()
+    return () => { if (d?.open) d.close() }
+  }, [])
+
+  // Each step replaces the fields, so move focus to the new step's first field
+  // (the chosen option for radio steps); otherwise keyboard users lose their place.
+  const body = useRef(null)
+  useEffect(() => {
+    const el = body.current
+    ;(el?.querySelector("input:checked") || el?.querySelector("input"))?.focus()
+  }, [step])
 
   const salaryNum = parseInt(salary) || 0
   const expNum    = parseInt(expenses) || 0
-  const titles = ["Your monthly money", "Your risk appetite", "How you invest in stocks", "Your first goal (optional)"]
-  const canNext = step !== 0 || salaryNum > 0
+  const savings   = salaryNum - expNum
+  const canNext   = step !== 0 || salaryNum > 0
+  const last      = step === TITLES.length - 1
 
-  const finish = async (withGoal) => {
+  const finish = async () => {
     setSaving(true); setError("")
-    const goal = withGoal && goalName.trim() && parseFloat(goalAmt) > 0
+    const goal = goalName.trim() && parseFloat(goalAmt) > 0
       ? { name: goalName.trim(), target_amount: parseFloat(goalAmt), target_year: parseInt(goalYear) || null, saved_amount: 0 }
       : null
     try {
@@ -71,89 +94,88 @@ export function OnboardingModal({ name, initial, onFinish, onSkip, T }) {
     }
   }
 
+  const next = (e) => {
+    e.preventDefault()
+    if (!canNext) { setError("Enter your monthly income to continue."); return }
+    setError("")
+    if (last) finish(); else setStep(step + 1)
+  }
+
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div className="scale-in" style={{ background: T.bg, border: `1px solid ${T.borderEm}`, borderRadius: 16, padding: 26, maxWidth: 500, width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
-        <div style={{ display: "flex", gap: 6, marginBottom: 18 }}>
-          {titles.map((_, i) => <div key={i} style={{ flex: 1, height: 4, borderRadius: 4, background: i <= step ? T.accent : T.bgTer }} />)}
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`}
+      onCancel={e => e.preventDefault() /* use "Skip for now" to close */}>
+      <form className={styles.panel} onSubmit={next}>
+        <div className={styles.progress} role="progressbar" aria-label="Setup progress"
+          aria-valuemin={1} aria-valuemax={TITLES.length} aria-valuenow={step + 1}>
+          <i style={{ width: `${((step + 1) / TITLES.length) * 100}%` }} />
         </div>
-        <div style={{ fontSize: 11, color: T.textTer, marginBottom: 4 }}>Step {step + 1} of {titles.length}</div>
-        <div style={{ fontSize: 18, fontWeight: 600, color: T.text, marginBottom: 6 }}>{step === 0 ? `Welcome, ${name || "there"} 👋` : titles[step]}</div>
+        <div className={styles.stepNo}>Step {step + 1} of {TITLES.length}</div>
+        <h2 id={`${id}-title`} className={styles.title}>{step === 0 ? <>Welcome, <span className="grad-text">{name || "there"}</span> 👋</> : TITLES[step]}</h2>
 
-        {step === 0 && (
-          <>
-            <p style={{ fontSize: 13, color: T.textSub, lineHeight: 1.6, marginBottom: 16 }}>
-              FinMate gives advice using your real numbers. This takes under a minute, and you can change anything later on the Profile page.
-            </p>
-            <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 10 }}>
-              <NumberField label="Monthly take-home income (₹)" value={salary} onChange={setSalary} placeholder="e.g. 60000" T={T} />
-              <NumberField label="Monthly expenses (₹)" value={expenses} onChange={setExp} placeholder="e.g. 35000" T={T} />
-            </div>
-            {salaryNum > 0 && (
-              <div style={{ fontSize: 12, color: salaryNum >= expNum ? T.green : T.red, marginBottom: 6 }}>
-                {salaryNum >= expNum ? `You can save about ${inr(salaryNum - expNum)} a month.` : "Expenses are higher than income — FinMate can help with that."}
+        <div key={step} ref={body} className={styles.body}>
+          {step === 0 && (
+            <>
+              <p className={styles.lead}>FinMate gives advice using your real numbers. This takes under a minute, and you can change anything later on the Profile page.</p>
+              <div className={styles.two}>
+                <NumberField id={`${id}-sal`} label="Monthly take-home income (₹)" value={salary} onChange={setSalary} placeholder="e.g. 60000" />
+                <NumberField id={`${id}-exp`} label="Monthly expenses (₹)" value={expenses} onChange={setExp} placeholder="e.g. 35000" />
               </div>
-            )}
-          </>
-        )}
-
-        {step === 1 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-            {RISK_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} selected={risk === key} onClick={() => setRisk(key)} {...c} T={T} />)}
-          </div>
-        )}
-
-        {step === 2 && (
-          <>
-            <p style={{ fontSize: 13, color: T.textSub, marginBottom: 12 }}>Stock reports are written for this holding period.</p>
-            <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              {STYLE_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} selected={style === key} onClick={() => setStyle(key)} {...c} T={T} />)}
-            </div>
-          </>
-        )}
-
-        {step === 3 && (
-          <>
-            <p style={{ fontSize: 13, color: T.textSub, marginBottom: 12 }}>A house, a car, an emergency fund, retirement… FinMate will tell you how much to save each month.</p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>Goal</label>
-                <input value={goalName} onChange={e => setGName(e.target.value)} placeholder="e.g. Emergency fund" maxLength={80}
-                  style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }} />
-              </div>
-              <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                <NumberField label="Amount needed (₹)" value={goalAmt} onChange={setGAmt} placeholder="e.g. 300000" T={T} />
-                <NumberField label="By year" value={goalYear} onChange={setGYear} placeholder="e.g. 2030" T={T} />
-              </div>
-            </div>
-          </>
-        )}
-
-        {error && <div style={{ fontSize: 12, color: T.red, marginTop: 12 }}>{error}</div>}
-
-        <div style={{ display: "flex", gap: 8, marginTop: 20 }}>
-          {step > 0 && (
-            <button onClick={() => setStep(step - 1)} disabled={saving}
-              style={{ padding: "11px 18px", border: `1px solid ${T.borderEm}`, borderRadius: 10, fontSize: 13, color: T.text, background: T.bg }}>
-              ← Back
-            </button>
+              {salaryNum > 0 && (
+                <div className={savings >= 0 ? `${styles.savings} ${styles.good}` : `${styles.savings} ${styles.bad}`} aria-live="polite">
+                  {savings >= 0
+                    ? <>You can save about <Counter value={savings} format={inr} duration={600} className={styles.savingsNum} /> a month.</>
+                    : "Expenses are higher than income. FinMate can help with that."}
+                </div>
+              )}
+            </>
           )}
-          {step < titles.length - 1 ? (
-            <Btn onClick={() => canNext && setStep(step + 1)} full T={T} style={{ padding: 11, borderRadius: 10, opacity: canNext ? 1 : 0.5 }}>
-              {canNext ? "Next →" : "Enter your monthly income"}
-            </Btn>
-          ) : (
-            <Btn onClick={() => finish(true)} loading={saving} full T={T} style={{ padding: 11, borderRadius: 10 }}>
-              {goalName.trim() ? "Save goal & finish ✓" : "Finish ✓"}
-            </Btn>
+
+          {step === 1 && (
+            <fieldset className={styles.choices}>
+              <legend className="sr-only">Risk appetite</legend>
+              {RISK_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} name="risk" value={key} checked={risk === key} onChange={setRisk} {...c} />)}
+            </fieldset>
+          )}
+
+          {step === 2 && (
+            <>
+              <p className={styles.lead}>Stock reports are written for this holding period.</p>
+              <fieldset className={`${styles.choices} ${styles.grid2}`}>
+                <legend className="sr-only">Holding period</legend>
+                {STYLE_CHOICES.map(({ key, ...c }) => <ChoiceCard key={key} name="style" value={key} checked={style === key} onChange={setStyle} {...c} />)}
+              </fieldset>
+            </>
+          )}
+
+          {step === 3 && (
+            <>
+              <p className={styles.lead}>A house, a car, an emergency fund, retirement… FinMate will tell you how much to save each month.</p>
+              <div className={styles.stack}>
+                <div className="fm-field">
+                  <label className="fm-label" htmlFor={`${id}-goal`}>Goal</label>
+                  <input id={`${id}-goal`} className="fm-input" value={goalName} onChange={e => setGName(e.target.value)} placeholder="e.g. Emergency fund" maxLength={80} />
+                </div>
+                <div className={styles.two}>
+                  <NumberField id={`${id}-amt`} label="Amount needed (₹)" value={goalAmt} onChange={setGAmt} placeholder="e.g. 300000" />
+                  <NumberField id={`${id}-yr`} label="By year" value={goalYear} onChange={setGYear} placeholder="e.g. 2030" />
+                </div>
+              </div>
+            </>
           )}
         </div>
-        <div style={{ textAlign: "center", marginTop: 12 }}>
-          <button onClick={onSkip} disabled={saving} style={{ fontSize: 12, color: T.textTer, textDecoration: "underline", background: "none", border: "none", cursor: "pointer" }}>
-            Skip for now — set this up later in Profile
+
+        <div aria-live="polite">{error && <div className="fm-alert" role="alert" style={{ marginTop: 14 }}>{error}</div>}</div>
+
+        <div className={styles.actions}>
+          {step > 0 && <button type="button" className="btn-ghost" onClick={() => { setError(""); setStep(step - 1) }} disabled={saving}>← Back</button>}
+          <button type="submit" className={`fm-btn ${styles.primary}`} disabled={saving} aria-busy={saving || undefined}>
+            {saving ? "Saving…" : !last ? "Next →" : goalName.trim() ? "Save goal and finish ✓" : "Finish ✓"}
           </button>
         </div>
-      </div>
-    </div>
+        <button type="button" className={styles.skip} onClick={onSkip} disabled={saving}>
+          Skip for now. You can set this up later in Profile.
+        </button>
+      </form>
+    </dialog>
   )
 }

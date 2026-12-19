@@ -147,7 +147,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 }
 
 /* ─── Demo building blocks, used by the page redesigns ───────────── */
-.grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.grad-text { background: var(--grad-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .label {
   display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px;
   font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--a3-text);
@@ -180,3 +180,37 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .reveal { opacity: 0; transform: translateY(28px); transition: opacity 0.8s ease, transform 0.8s cubic-bezier(.2, .8, .2, 1); }
 .reveal.in { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } }
+
+/* ─── Form fields (demo focus ring: blue border + 4px soft halo) ─── */
+.fm-field { display: flex; flex-direction: column; gap: 7px; }
+.fm-label { font-size: 13px; font-weight: 500; color: var(--sub); }
+.fm-input {
+  width: 100%; padding: 12px 14px; font: inherit; font-size: 14px; color: var(--text);
+  background: var(--glass); border: 1px solid var(--glass-b); border-radius: 12px; outline: none;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), background var(--t-fast);
+}
+.fm-input::placeholder { color: var(--muted); }
+.fm-input:hover { border-color: var(--border-em); }
+.fm-input:focus, .fm-input:focus-visible {
+  border-color: var(--a1); outline: none;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--a1) 20%, transparent);
+}
+.fm-input[aria-invalid="true"] { border-color: var(--down); }
+.fm-alert {
+  display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5;
+  color: var(--down); background: var(--down-bg); border: 1px solid var(--down-bd);
+}
+.fm-alert.ok { color: var(--up); background: var(--up-bg); border-color: var(--up-bd); }
+
+/* ─── 3D tilt + mouse-following shine (see hooks/useTilt.js) ─── */
+.tilt { transition: transform 0.15s ease-out; transform-style: preserve-3d; }
+.tilt .shine {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+  background: radial-gradient(400px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.12), transparent 40%);
+}
+.tilt:hover .shine { opacity: 1; }
+
+/* Pulsing "live" dot */
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); animation: livePulse 2s infinite; flex: none; }
+.live-dot.off { background: var(--muted); animation: none; }
+@keyframes livePulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--up) 60%, transparent); } 70%, 100% { box-shadow: 0 0 0 8px transparent; } }

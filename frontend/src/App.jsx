@@ -1,28 +1,37 @@
-import { useState, useEffect, useRef } from "react"
+import { Suspense, lazy, useState, useEffect, useRef } from "react"
 import axios from "axios"
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router"
 import { Toaster, toast } from "sonner"
 import { Moon, Sun } from "lucide-react"
 import { AppShell } from "./components/layout/AppShell"
 import { CommandPalette } from "./components/layout/CommandPalette"
-import { Skeleton } from "./components/ui/primitives"
 import { WELCOME_MESSAGE, chatErrorText, historyToMessages } from "./features/chat/chatUtils"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
 import { API, getToken, getUser, logout, setUser, userId } from "./lib/api"
 import { EMPTY_LIST } from "./lib/format"
 import { clearLegacyPrefs, isOnboardingSkipped, legacyPatch, readLegacyPrefs, skipOnboarding } from "./lib/prefs"
 import { AuthScreen } from "./pages/Auth"
-import { ChatPage } from "./pages/Chat"
-import { ComparePage } from "./pages/Compare"
 import { HomePage } from "./pages/Home"
-import { NewsPage } from "./pages/News"
-import { ProfilePage } from "./pages/Profile"
-import { ScreenerPage } from "./pages/Screener"
-import { SipPage } from "./pages/Sip"
-import { StocksPage } from "./pages/Stocks"
-import { TaxPage } from "./pages/Tax"
-import { T } from "./theme/themes"
 import { useTheme } from "./theme/theme"
+
+// Pages other than Home load on first visit, so the first screen downloads less.
+const page = (load, name) => lazy(() => load().then(m => ({ default: m[name] })))
+const ChatPage     = page(() => import("./pages/Chat"), "ChatPage")
+const ComparePage  = page(() => import("./pages/Compare"), "ComparePage")
+const NewsPage     = page(() => import("./pages/News"), "NewsPage")
+const ProfilePage  = page(() => import("./pages/Profile"), "ProfilePage")
+const ScreenerPage = page(() => import("./pages/Screener"), "ScreenerPage")
+const SipPage      = page(() => import("./pages/Sip"), "SipPage")
+const StocksPage   = page(() => import("./pages/Stocks"), "StocksPage")
+const TaxPage      = page(() => import("./pages/Tax"), "TaxPage")
+
+function PageSkeleton() {
+  return (
+    <div className="page" role="status" aria-label="Loading page">
+      {[120, 80, 200, 160].map((h, i) => <div key={i} className="sk" style={{ height: h, marginBottom: 12 }} />)}
+    </div>
+  )
+}
 
 // ─── ROUTES ───────────────────────────────────────────────────────
 // Each page has its own URL, so refresh, the back button and shared links keep you on it.
@@ -301,8 +310,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
         {backdrop}
         <div style={{ textAlign: "center" }} role="status">
-          <div style={{ width: 48, height: 48, margin: "0 auto 14px", borderRadius: 14, background: "var(--grad)", color: "#fff", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 800 }} aria-hidden="true">₹</div>
-          <div style={{ fontSize: 14, color: T.textSub }}>Loading FinMate AI…</div>
+          <div style={{ width: 48, height: 48, margin: "0 auto 14px", borderRadius: 14, background: "var(--grad)", color: "var(--on-grad)", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 800 }} aria-hidden="true">₹</div>
+          <div style={{ fontSize: 14, color: "var(--sub)" }}>Loading FinMate AI…</div>
         </div>
       </div>
     )
@@ -339,6 +348,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
 
       <AppShell user={authUser} theme={theme} onToggleTheme={toggleTheme} onOpenPalette={() => setPaletteOpen(true)} onSignOut={logout}>
       {/* ── PAGES ── */}
+      <Suspense fallback={<PageSkeleton />}>
       <Routes>
         <Route path="/" element={<HomePage profile={profile} messageCount={messages.length - 1} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
         <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} onRevealed={markRevealed} />} />
@@ -354,11 +364,10 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/profile" element={(profile
         ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} watchlist={watchlist} />
-        : <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
-            {[120, 80, 200, 160].map((h, i) => <Skeleton key={i} h={h} T={T} style={{ marginBottom: 12 }} />)}
-          </div>)} />
+        : <PageSkeleton />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
 
       </AppShell>
       {toaster}

@@ -1,7 +1,6 @@
 import { useId, useState } from "react"
 import axios from "axios"
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, LineChart } from "lucide-react"
-import { ThinkDots } from "../components/ui/primitives"
 import { LogoLockup } from "../components/ui/Logo"
 import { API, setToken, setUser } from "../lib/api"
 import { indianMarketStatus } from "../lib/market"
@@ -121,7 +120,7 @@ export function AuthScreen({ onAuth }) {
 
             <button type="submit" className={`fm-btn ${styles.submit}`} disabled={loading} aria-busy={loading || undefined}>
               {loading
-                ? <><ThinkDots /> {isLogin ? "Signing in…" : "Creating account…"}</>
+                ? <><span className="dots" aria-hidden="true"><i /><i /><i /></span> {isLogin ? "Signing in…" : "Creating account…"}</>
                 : isLogin ? "Sign in →" : "Create account →"}
             </button>
 

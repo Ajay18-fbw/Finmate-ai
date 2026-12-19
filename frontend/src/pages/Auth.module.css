@@ -16,7 +16,7 @@
   transition: color var(--t-fast), background var(--t-fast);
 }
 .tab:hover { color: var(--text); }
-.tab.on { background: var(--grad-btn); color: #fff; box-shadow: 0 6px 18px -8px var(--a2); }
+.tab.on { background: var(--grad-btn); color: var(--on-grad); box-shadow: 0 6px 18px -8px var(--a2); }
 
 .form { display: flex; flex-direction: column; gap: 16px; }
 .labelRow { display: flex; justify-content: space-between; align-items: baseline; }

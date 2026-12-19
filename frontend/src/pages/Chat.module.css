@@ -7,7 +7,7 @@
 .head { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--glass-b); }
 .avatar {
   flex: none; width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center;
-  background: var(--grad); color: #fff; font-weight: 800; font-size: 16px; box-shadow: 0 6px 18px -6px var(--a2);
+  background: var(--grad); color: var(--on-grad); font-weight: 800; font-size: 16px; box-shadow: 0 6px 18px -6px var(--a2);
 }
 .who { min-width: 0; }
 .name { font-size: 16px; font-weight: 700; }
@@ -31,7 +31,7 @@
 .mine { justify-content: flex-end; }
 .row .avatar { width: 30px; height: 30px; border-radius: 10px; font-size: 13px; }
 .msg { max-width: min(78%, 640px); padding: 12px 16px; border-radius: 16px; font-size: 14.5px; line-height: 1.65; overflow-wrap: anywhere; }
-.me { background: var(--grad-btn); color: #fff; border-bottom-right-radius: 4px; }
+.me { background: var(--grad-btn); color: var(--on-grad); border-bottom-right-radius: 4px; }
 .ai { background: var(--glass); border: 1px solid var(--glass-b); border-bottom-left-radius: 4px; }
 .err { display: flex; gap: 8px; align-items: flex-start; color: var(--down); background: var(--down-bg); border-color: var(--down-bd); }
 .plain { white-space: pre-wrap; }

@@ -48,7 +48,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .fm-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 10px 20px; border-radius: 12px; font-size: 13px; font-weight: 600;
-  color: #fff; background: var(--grad-btn);
+  color: var(--on-grad); background: var(--grad-btn);
   box-shadow: 0 8px 22px -10px var(--a2);
   transition: transform var(--t-fast) ease, box-shadow var(--t-med) ease, filter var(--t-fast) ease;
 }
@@ -71,8 +71,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
   content: ""; position: absolute; inset: 0;
   background-image: linear-gradient(var(--glass-b) 1px, transparent 1px), linear-gradient(90deg, var(--glass-b) 1px, transparent 1px);
   background-size: 48px 48px; opacity: 0.5;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
-          mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+          mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
 }
 @media (max-width: 768px) {
   .fm-backdrop i { animation: none; filter: blur(70px); }
@@ -84,6 +84,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 @keyframes shimmer   { 0% { background-position: -600px 0 } 100% { background-position: 600px 0 } }
 @keyframes ticker    { 0% { transform: translateX(0) } 100% { transform: translateX(-50%) } }
 @keyframes pulse     { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+.dots { display: inline-flex; gap: 4px; vertical-align: middle; margin-right: 4px; }
+.dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: bounce3 1s ease infinite; }
+.dots i:nth-child(2) { animation-delay: 0.15s; }
+.dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes bounce3   { 0%, 80%, 100% { transform: translateY(0) } 40% { transform: translateY(-7px) } }
 @keyframes slideDown { from { opacity: 0; transform: translateY(-8px) } to { opacity: 1; transform: translateY(0) } }
 @keyframes scaleIn   { from { opacity: 0; transform: scale(0.96) } to { opacity: 1; transform: scale(1) } }
@@ -128,7 +132,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 [data-sonner-toast][data-type="warning"] [data-icon] { color: var(--warn); }
 [data-sonner-toast][data-type="info"] [data-icon] { color: var(--accent); }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
-  background: var(--grad-btn); color: #fff; font-weight: 600; border-radius: 8px; height: 28px; padding: 0 12px;
+  background: var(--grad-btn); color: var(--on-grad); font-weight: 600; border-radius: 8px; height: 28px; padding: 0 12px;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-cancel] {
   background: var(--bg3); color: var(--text); font-weight: 500; border-radius: 8px; height: 28px; padding: 0 12px;
@@ -167,7 +171,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 }
 .seg { display: flex; gap: 4px; background: var(--glass); border: 1px solid var(--glass-b); border-radius: 10px; padding: 3px; }
 .seg button { border: 0; background: none; color: var(--sub); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
-.seg button.on, .seg button[aria-pressed="true"] { background: var(--grad-btn); color: #fff; }
+.seg button.on, .seg button[aria-pressed="true"] { background: var(--grad-btn); color: var(--on-grad); }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);

@@ -3,13 +3,13 @@
 .coin:hover { animation-play-state: paused; }
 .face, .edge { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; backface-visibility: hidden; }
 .face {
-  background: radial-gradient(circle at 30% 25%, #FFE7A3, #F5B84B 40%, #B7791F 80%);
+  background: radial-gradient(circle at 30% 25%, var(--coin-hi), var(--coin-mid) 40%, var(--coin-lo) 80%);
   box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.18), inset 0 0 40px rgba(0, 0, 0, 0.35);
-  font-size: 92px; font-weight: 800; color: #7A4C0B; text-shadow: 0 2px 0 rgba(255, 255, 255, 0.5);
+  font-size: 92px; font-weight: 800; color: var(--coin-ink); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.5);
 }
 .front { transform: translateZ(12px); }
 .back { transform: rotateY(180deg) translateZ(12px); }
-.edge { background: #B7791F; }
+.edge { background: var(--coin-lo); }
 @keyframes spin { to { transform: rotateY(360deg); } }
 
 .float { position: absolute; padding: 12px 16px; border-radius: 14px; font-size: 13px; color: var(--sub); animation: float 6s ease-in-out infinite; }

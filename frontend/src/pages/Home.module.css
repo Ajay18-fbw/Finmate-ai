@@ -4,7 +4,7 @@
   display: inline-flex; gap: 8px; align-items: center; padding: 6px 14px 6px 6px; margin-bottom: 22px;
   border-radius: 99px; background: var(--glass); border: 1px solid var(--glass-b); font-size: 13px; color: var(--sub);
 }
-.pill span { background: var(--grad-btn); color: #fff; border-radius: 99px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
+.pill span { background: var(--grad-btn); color: var(--on-grad); border-radius: 99px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
 .h1 { font-size: 58px; line-height: 1.05; letter-spacing: -0.035em; font-weight: 800; margin-bottom: 20px; }
 .heroText { font-size: 18px; color: var(--sub); line-height: 1.6; margin-bottom: 30px; max-width: 540px; }
 .cta { display: flex; gap: 12px; margin-bottom: 30px; flex-wrap: wrap; }

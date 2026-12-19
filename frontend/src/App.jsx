@@ -348,7 +348,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       <AppShell user={authUser} theme={theme} onToggleTheme={toggleTheme} onOpenPalette={() => setPaletteOpen(true)} onSignOut={logout}>
       {/* ── PAGES ── */}
       <Routes>
-        <Route path="/" element={<HomePage setTab={setTab} setInput={setInput} chatInputRef={chatInputRef} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} />} />
+        <Route path="/" element={<HomePage profile={profile} messageCount={messages.length - 1} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
         <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />} />
         <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
         <Route path="/stocks/:symbol" element={

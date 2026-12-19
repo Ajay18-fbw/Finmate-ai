@@ -1,75 +1,67 @@
-import { useState, useEffect } from "react"
-import axios from "axios"
-import { API } from "../lib/api"
+import { useNavigate } from "react-router"
+import { toast } from "sonner"
+import { X } from "lucide-react"
+import { EmptyState } from "./ui/EmptyState"
+import styles from "./WatchlistSection.module.css"
 
-// ─── WATCHLIST SECTION (used in HomePage) ────────────────────────
-export function WatchlistSection({ watchlist, setWatchlist, analyzeStock, setTab, T }) {
-  const [prices, setPrices] = useState({})
-  const [loading, setLoading] = useState(false)
+// ─── WATCHLIST (Home) ─────────────────────────────────────────────
+// prices/loading come from useWatchlistPrices, shared with the Home stat cards.
+export function WatchlistSection({ watchlist, setWatchlist, prices, loading }) {
+  const navigate = useNavigate()
 
-  useEffect(() => {
-    if (!watchlist.length) return
-    const fetchPrices = async () => {
-      setLoading(true)
-      try {
-        const r = await axios.post(`${API}/watchlist/prices`, { symbols: watchlist.map(w => w.symbol) })
-        const map = {}
-        r.data.data.forEach(d => { map[d.symbol] = d })
-        setPrices(map)
-      } catch { /* best effort: ignore */ } finally { setLoading(false) }
-    }
-    fetchPrices()
-    const iv = setInterval(fetchPrices, 60000)
-    return () => clearInterval(iv)
-  }, [watchlist])
+  const remove = (w) => {
+    setWatchlist(prev => prev.filter(x => x.symbol !== w.symbol))
+    toast(`Removed ${w.symbol} from your watchlist`, {
+      action: { label: "Undo", onClick: () => setWatchlist(prev => prev.some(x => x.symbol === w.symbol) ? prev : [...prev, w]) },
+    })
+  }
 
-  const remove = (sym) => setWatchlist(prev => prev.filter(w => w.symbol !== sym))
-
-  if (!watchlist.length) return null
+  if (!watchlist.length) {
+    return (
+      <div className="fm-card">
+        <EmptyState icon="⭐" title="Start your watchlist"
+          action={<button className="fm-btn" onClick={() => navigate("/stocks")}>Find a stock</button>}>
+          Track the stocks you care about. Tap ☆ on any stock report to add it here.
+        </EmptyState>
+      </div>
+    )
+  }
 
   return (
-    <div style={{ marginTop: 20 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-        <div style={{ fontSize: 13, fontWeight: 500, color: T.text }}>⭐ Watchlist</div>
-        <span style={{ fontSize: 11, color: T.textTer }}>{watchlist.length} stocks · auto-refresh every 60s</span>
+    <div className="fm-card">
+      <div className={styles.head}>
+        <h3 className={styles.title}>Watchlist</h3>
+        <span className={styles.meta}>{watchlist.length} {watchlist.length === 1 ? "stock" : "stocks"} · refreshes every minute</span>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {watchlist.map((w, i) => {
+      <ul className={styles.list}>
+        {watchlist.map(w => {
           const p = prices[w.symbol]
-          const isUp = p && p.change >= 0
+          const up = p && p.change >= 0
           return (
-            <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", background: T.bg, border: `1px solid ${T.border}`, borderRadius: 10, transition: "border-color 0.15s" }}
-              onMouseEnter={e => e.currentTarget.style.borderColor = T.borderEm}
-              onMouseLeave={e => e.currentTarget.style.borderColor = T.border}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
-                onClick={() => { setTab("stocks"); setTimeout(() => analyzeStock(w.symbol), 100) }}>
-                <div style={{ width: 32, height: 32, borderRadius: 8, background: T.accentBg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700, color: T.accent }}>
-                  {w.name?.charAt(0) || w.symbol?.charAt(0)}
-                </div>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: T.text }}>{w.name || w.symbol}</div>
-                  <div style={{ fontSize: 11, color: T.textTer }}>{w.symbol}</div>
-                </div>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                {p ? (
+            <li key={w.symbol} className={styles.row}>
+              <button type="button" className={styles.main} onClick={() => navigate(`/stocks/${encodeURIComponent(w.symbol)}`)}
+                aria-label={`Analyse ${w.name || w.symbol}`}>
+                <span className={styles.avatar} aria-hidden="true">{(w.name || w.symbol).charAt(0)}</span>
+                <span className={styles.names}>
+                  <span className={styles.name}>{w.name || w.symbol}</span>
+                  <span className={styles.sym}>{w.symbol}</span>
+                </span>
+              </button>
+              <span className={styles.price}>
+                {p?.price != null ? (
                   <>
-                    <div style={{ textAlign: "right" }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: T.text, fontFamily: T.mono }}>{p.currency === "USD" ? "$" : "₹"}{p.price?.toLocaleString("en-IN") || "—"}</div>
-                      <div style={{ fontSize: 11, fontWeight: 500, color: isUp ? T.green : T.red }}>{isUp ? "▲" : "▼"} {Math.abs(p.change).toFixed(2)}%</div>
-                    </div>
+                    <span className="num">{p.currency === "USD" ? "$" : "₹"}{p.price.toLocaleString("en-IN")}</span>
+                    <span className={`num ${up ? styles.up : styles.down}`}>{up ? "▲" : "▼"} {Math.abs(p.change).toFixed(2)}%</span>
                   </>
-                ) : loading ? (
-                  <div style={{ fontSize: 11, color: T.textTer }}>Loading...</div>
-                ) : null}
-                <button onClick={() => remove(w.symbol)} style={{ fontSize: 16, color: T.textTer, padding: 2, lineHeight: 1, transition: "color 0.15s" }}
-                  onMouseEnter={e => e.currentTarget.style.color = T.red}
-                  onMouseLeave={e => e.currentTarget.style.color = T.textTer}>✕</button>
-              </div>
-            </div>
+                ) : loading ? <span className={`sk ${styles.sk}`} aria-label="Loading price" /> : <span className={styles.sym}>No price</span>}
+              </span>
+              <button type="button" className={styles.remove} onClick={() => remove(w)} aria-label={`Remove ${w.symbol} from watchlist`} title="Remove">
+                <X size={16} />
+              </button>
+            </li>
           )
         })}
-      </div>
+      </ul>
     </div>
   )
 }

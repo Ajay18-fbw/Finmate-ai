@@ -214,3 +214,35 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); animation: livePulse 2s infinite; flex: none; }
 .live-dot.off { background: var(--muted); animation: none; }
 @keyframes livePulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--up) 60%, transparent); } 70%, 100% { box-shadow: 0 0 0 8px transparent; } }
+
+/* Shimmer skeleton (the demo's .sk) */
+.sk {
+  background: linear-gradient(90deg, var(--glass-b) 25%, color-mix(in srgb, var(--glass-b) 40%, transparent) 50%, var(--glass-b) 75%);
+  background-size: 200% 100%; animation: skShimmer 1.3s infinite; border-radius: 8px;
+}
+@keyframes skShimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+
+/* Page container and section heading used by the redesigned pages */
+.page { max-width: 1180px; margin: 0 auto; padding: 28px 24px 64px; }
+.section { margin-top: 56px; }
+.h2 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px; }
+.lead { color: var(--sub); font-size: 15px; line-height: 1.6; max-width: 640px; margin-bottom: 26px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--sub); background: var(--glass); border: 1px solid var(--glass-b);
+  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+}
+.chip:hover { color: var(--text); border-color: var(--accent-bd); background: var(--accent-bg); }
+.g2, .g3, .g4 { display: grid; gap: 18px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .g3, .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g2 { grid-template-columns: 1fr; }
+  .page { padding: 20px 16px 48px; }
+  .section { margin-top: 40px; }
+  .h2 { font-size: 24px; }
+}
+@media (max-width: 520px) { .g3, .g4.stack-sm { grid-template-columns: 1fr; } }

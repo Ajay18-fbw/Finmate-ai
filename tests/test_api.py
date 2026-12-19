@@ -65,7 +65,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -368,6 +368,132 @@ class NoAiKeyTest(ApiTestCase):
         c = self.client.get("/compare", params={"sym1": "TCS.NS", "sym2": "USD/INR"}).json()
         self.assertIsNone(c["winner"])
         self.assertEqual(self.client.post("/tax", json={"annual_salary": 1e6}).status_code, 200)
+
+
+def series(*closes):
+    """Daily closes ending on Friday 18 Dec 2026, oldest first, as fetch_closes returns them."""
+    return [(f"2026-12-{18 - len(closes) + 1 + i:02d}", float(c)) for i, c in enumerate(closes)]
+
+
+def fake_closes(nifty_last=25728.55):
+    out = {"^NSEI": series(25500, 25660.25, nifty_last), "^BSESN": series(83586.55, 83654.4),
+           "^NSEBANK": series(63579.75, 63909.6),
+           "^CNXIT": series(100, 101.35), "^CNXAUTO": series(100, 99.86), "^CNXPHARMA": series(100, 101.48)}
+    for i, sym in enumerate(["BSE.NS", "SUNPHARMA.NS", "CIPLA.NS", "TECHM.NS", "SBIN.NS", "TCS.NS"], 1):
+        out[sym] = series(100, 100 + i)                # +1% ... +6%
+    for i, sym in enumerate(["INDIGO.NS", "BHARTIARTL.NS", "AXISBANK.NS", "ICICIBANK.NS", "HDFCLIFE.NS", "ITC.NS"], 1):
+        out[sym] = series(100, 100 - i)                # -1% ... -6%
+    out["INFY.NS"] = series(100, 100)                  # flat: in neither list
+    out["LT.NS"] = series(100)                         # one close: skipped
+    out["TITAN.NS"] = series(0, 120)                   # bad previous close: skipped
+    out["TRENT.NS"] = series(100, float("nan"))        # missing price: skipped
+    return out
+
+
+class MarketSummaryTest(ApiTestCase):
+    """GET /market/summary: public read-only data (no login, no user data, no input),
+    cached, and still useful when Yahoo or the AI fails."""
+    NOTE = "The Nifty 50 rose 0.27%. Pharma led and auto lagged. TCS gained 6%."
+
+    def setUp(self):
+        super().setUp()
+        self.ms = main.market_summary
+        self.reset()
+        self.addCleanup(self.reset)
+        p_fetch = mock.patch.object(self.ms, "fetch_closes", return_value=fake_closes())
+        p_ai = mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply(self.NOTE))
+        self.fetch, self.create = p_fetch.start(), p_ai.start()
+        self.addCleanup(p_fetch.stop); self.addCleanup(p_ai.stop)
+
+    def reset(self):
+        self.ms._cache.update(at=0.0, data=None, key=None)
+
+    def get(self, **kw):
+        r = self.client.get("/market/summary", **kw)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def age_cache(self, seconds):
+        self.ms._cache["at"] -= seconds
+
+    def test_numbers_and_ai_note_without_login(self):
+        j = self.get()
+        self.assertEqual([(i["name"], i["price"], i["change"], i["change_pct"]) for i in j["indices"]],
+                         [("Nifty 50", 25728.55, 68.3, 0.27), ("Sensex", 83654.4, 67.85, 0.08), ("Bank Nifty", 63909.6, 329.85, 0.52)])
+        self.assertEqual(j["indices"][0]["spark"], [25500.0, 25660.25, 25728.55])
+        self.assertEqual([g["symbol"] for g in j["gainers"]], ["TCS.NS", "SBIN.NS", "TECHM.NS", "CIPLA.NS", "SUNPHARMA.NS"])
+        self.assertEqual([x["symbol"] for x in j["losers"]], ["ITC.NS", "HDFCLIFE.NS", "ICICIBANK.NS", "AXISBANK.NS", "BHARTIARTL.NS"])
+        self.assertEqual(j["gainers"][0]["name"], "TCS")
+        self.assertEqual([(x["name"], x["change_pct"]) for x in j["sectors"]], [("Pharma", 1.48), ("IT", 1.35), ("Bank", 0.52), ("Auto", -0.14)])   # Bank = Bank Nifty
+        self.assertEqual(j["breadth"], {"up": 6, "down": 6, "total": 13})   # LT, TITAN, TRENT skipped
+        self.assertEqual((j["as_of"], j["stale"]), ("2026-12-18", False))
+        self.assertEqual((j["summary"]["text"], j["summary_error"]), (self.NOTE, None))
+        self.assertIn("is_open", j["market"])
+        self.assertTrue(j["updated_at"])
+        kwargs = self.create.call_args.kwargs
+        prompt = kwargs["messages"][-1]["content"]
+        self.assertIn("Nifty 50 25,728.55 (+0.27%)", prompt)
+        self.assertIn("Pharma +1.48%", prompt)
+        self.assertIn("no predictions", prompt)
+        self.assertEqual(kwargs["timeout"], self.ms.AI_TIMEOUT)
+
+    def test_public_endpoint_ignores_a_bad_token(self):
+        # A stale token must not get a 401 here: the app would log the user out for it.
+        self.assertTrue(self.get(headers={"Authorization": "Bearer junk"})["success"])
+
+    def test_cached_for_five_minutes(self):
+        self.get(); self.get()
+        self.assertEqual((self.fetch.call_count, self.create.call_count), (1, 1))
+
+    def test_old_copy_is_served_at_once_then_refreshed(self):
+        self.get()
+        self.age_cache(self.ms.CACHE_SECONDS + 1)
+        self.fetch.return_value = fake_closes(nifty_last=25800)
+        old = self.get()
+        self.assertEqual((old["stale"], old["indices"][0]["price"]), (True, 25728.55))
+        self.ms._bg.join(5)
+        new = self.get()
+        self.assertEqual((new["stale"], new["indices"][0]["price"]), (False, 25800.0))
+        self.assertEqual(self.create.call_count, 2)       # new numbers, new note
+
+    def test_same_numbers_reuse_the_ai_note(self):
+        self.get()
+        self.age_cache(self.ms.CACHE_SECONDS + 1)
+        self.get()
+        self.ms._bg.join(5)
+        self.assertEqual((self.fetch.call_count, self.create.call_count), (2, 1))
+        self.assertEqual(self.get()["summary"]["text"], self.NOTE)
+
+    def test_yahoo_down_with_no_copy_is_503_in_plain_english(self):
+        for side_effect, value in ((RuntimeError("yahoo 999 internals"), None), (None, {})):
+            self.reset()
+            self.fetch.configure_mock(side_effect=side_effect, return_value=value)
+            r = self.client.get("/market/summary")
+            self.assertEqual(r.status_code, 503)
+            self.assertEqual(r.json()["detail"], "Market data isn't available right now. Please try again in a few minutes.")
+        self.create.assert_not_called()
+
+    def test_yahoo_down_keeps_the_last_copy(self):
+        first = self.get()
+        self.age_cache(self.ms.STALE_SECONDS + 1)         # too old to serve first: fetch now
+        self.fetch.side_effect = RuntimeError("timeout")
+        j = self.get()
+        self.assertEqual((j["stale"], j["indices"], j["summary"]), (True, first["indices"], first["summary"]))
+
+    def test_ai_error_keeps_the_numbers(self):
+        self.create.side_effect = RuntimeError("groq down")
+        j = self.get()
+        self.assertEqual(len(j["indices"]), 3)
+        self.assertIsNone(j["summary"])
+        self.assertEqual(j["summary_error"], main.AI_ERROR_MESSAGE)
+
+    def test_ai_off_keeps_the_numbers(self):
+        import ai_client
+        with mock.patch.object(ai_client, "client", None):
+            j = self.get()
+        self.assertEqual(len(j["gainers"]), 5)
+        self.assertIsNone(j["summary"])
+        self.assertIn("GROQ_API_KEY", j["summary_error"])
 
 
 class StartupSafetyTest(unittest.TestCase):

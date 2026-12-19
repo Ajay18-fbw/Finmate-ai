@@ -12,6 +12,7 @@ from ai_report import generate_report
 from tax_calculator import calculate_tax
 from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestions
 from market_utils import get_market_status
+import market_summary
 from symbols import resolve_known, pick_search_result, search_local
 from verdict import extract_verdict
 from auth import (
@@ -570,6 +571,18 @@ def get_ticker():
         return {"success": True, "data": result}
     except Exception:
         raise server_error("Market ticker is unavailable.")
+
+# Public read-only market data, like /ticker: no login, no user data, no input.
+@app.get("/market/summary")
+def get_market_summary():
+    try:
+        data, stale = market_summary.get_summary()
+    except market_summary.MarketDataUnavailable:
+        logger.warning("Market summary unavailable", exc_info=True)
+        raise HTTPException(status_code=503, detail="Market data isn't available right now. Please try again in a few minutes.")
+    except Exception:
+        raise server_error("Market summary is unavailable right now.")
+    return {"success": True, **data, "stale": stale, "market": get_market_status("stock", "^NSEI")}
 
 @app.get("/news/{symbol:path}")
 def get_news(symbol: str):

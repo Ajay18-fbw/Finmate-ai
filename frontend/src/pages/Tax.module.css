@@ -12,6 +12,7 @@
 .bestName { display: inline-flex; align-items: center; gap: 8px; font-size: 28px; font-weight: 700; margin: 6px 0 4px; }
 .bestName svg { color: var(--up); }
 .save { font-size: 14px; color: var(--sub); }
+.pdf { margin-top: 14px; font-size: 13px; padding: 7px 14px; gap: 6px; }
 .saveNum { font-size: 22px; font-weight: 700; color: var(--text); margin: 0 4px; }
 
 .barRow { margin: 14px 0 6px; }

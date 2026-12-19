@@ -1,0 +1,9 @@
+.wrap { display: grid; justify-items: center; gap: 6px; padding-top: 4px; }
+.svg { width: 100%; max-width: 240px; }
+.needle {
+  stroke: var(--text); stroke-width: 4; stroke-linecap: round;
+  transform-origin: 110px 115px; transition: transform 1.6s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.tick { font-size: 10px; fill: var(--sub); }
+.value { font-size: 28px; font-weight: 700; margin-top: -10px; }
+@media (prefers-reduced-motion: reduce) { .needle { transition: none; } }

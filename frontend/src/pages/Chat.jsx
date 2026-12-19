@@ -88,7 +88,7 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
             return (
               <div key={i} className={`${styles.row} ${me ? styles.mine : ""}`}>
                 {!me && <Avatar />}
-                <div className={`${styles.msg} ${me ? styles.me : styles.ai} ${m.error ? styles.err : ""}`}>
+                <div className={`${styles.msg} ${me ? styles.me : `${styles.ai} md`} ${m.error ? styles.err : ""}`}>
                   {me ? <span className={styles.plain}>{m.text}</span>
                     : m.error ? <><AlertCircle size={16} aria-hidden="true" /> <span>{m.text}</span></>
                     : m.fresh ? <RevealText text={m.text} onProgress={follow} onDone={() => onRevealed?.(i)} />

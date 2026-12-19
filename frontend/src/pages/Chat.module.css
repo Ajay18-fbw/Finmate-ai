@@ -37,19 +37,6 @@
 .plain { white-space: pre-wrap; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px); } }
 
-/* Formatted reply content */
-.ai p + p, .ai p + ul, .ai p + ol, .ai ul + p, .ai ol + p, .ai :global(.md-table) + p, .ai p + :global(.md-table) { margin-top: 10px; }
-.ai ul, .ai ol { padding-left: 20px; margin: 6px 0; }
-.ai li + li { margin-top: 3px; }
-.ai strong { font-weight: 700; color: var(--text); }
-.ai code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radius: 5px; background: var(--glass-b); }
-.ai :global(.md-h) { font-weight: 700; margin-top: 12px; }
-.ai :global(.md-h):first-child { margin-top: 0; }
-.ai :global(.md-table) { overflow-x: auto; margin: 8px 0; }
-.ai table { border-collapse: collapse; font-size: 13px; min-width: 100%; }
-.ai th, .ai td { padding: 6px 10px; border: 1px solid var(--glass-b); text-align: left; white-space: nowrap; }
-.ai th { background: var(--glass); font-weight: 600; }
-
 /* Typing dots (the demo's .typing) */
 .typing { display: inline-flex; gap: 5px; padding: 16px 18px; }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--sub); animation: bounce 1.2s infinite; }

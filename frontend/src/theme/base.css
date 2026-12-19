@@ -246,3 +246,21 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
   .h2 { font-size: 24px; }
 }
 @media (max-width: 520px) { .g3, .g4.stack-sm { grid-template-columns: 1fr; } }
+
+/* ─── Text colours for changes (always shown with ▲/▼) ─── */
+.up { color: var(--up); }
+.down { color: var(--down); }
+.fm-alert.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-bd); }
+
+/* ─── Formatted AI text (features/chat/FormattedText) ─── */
+.md p + p, .md p + ul, .md p + ol, .md ul + p, .md ol + p, .md .md-table + p, .md p + .md-table, .md ul + .md-h, .md ol + .md-h, .md p + .md-h { margin-top: 10px; }
+.md ul, .md ol { padding-left: 20px; margin: 6px 0; }
+.md li + li { margin-top: 3px; }
+.md strong { font-weight: 700; color: var(--text); }
+.md code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radius: 5px; background: var(--glass-b); }
+.md .md-h { font-weight: 700; margin-top: 12px; }
+.md .md-h:first-child { margin-top: 0; }
+.md .md-table { overflow-x: auto; margin: 8px 0; }
+.md table { border-collapse: collapse; font-size: 13px; min-width: 100%; }
+.md th, .md td { padding: 6px 10px; border: 1px solid var(--glass-b); text-align: left; white-space: nowrap; }
+.md th { background: var(--glass); font-weight: 600; }

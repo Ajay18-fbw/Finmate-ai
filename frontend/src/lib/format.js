@@ -15,3 +15,17 @@ export function getVerdict(verdict) {
   const k = VERDICT_COLOR[verdict]
   return k ? { text: verdict, k } : null
 }
+
+// Numbers from the backend can be numbers, numeric strings, null or "N/A".
+export const isNum = v => v !== null && v !== undefined && v !== "" && v !== "N/A" && Number.isFinite(Number(v))
+const CURRENCY_SYMBOL = { INR: "₹", USD: "$", EUR: "€", GBP: "£", JPY: "¥" }
+export const currencySymbol = (c) => CURRENCY_SYMBOL[c] ?? (c ? `${c} ` : "")
+// 12.35L / 540Cr for rupees (Indian grouping), 1.23M / 5.4B otherwise.
+export const compact = (v, currency) => isNum(v)
+  ? new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { notation: "compact", maximumFractionDigits: 2 }).format(Number(v)).replace(/LCr$/, "L Cr")
+  : "—"
+export const compactMoney = (v, currency) => isNum(v) ? currencySymbol(currency) + compact(v, currency) : "—"
+// 0.1234 -> "12.34%"
+export const ratioPct = v => isNum(v) ? `${(Number(v) * 100).toFixed(2)}%` : "—"
+// Verdict colour key -> the up/warn/down classes.
+export const VERDICT_CLASS = { green: "up", amber: "warn", red: "down" }

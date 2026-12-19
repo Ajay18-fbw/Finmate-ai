@@ -207,7 +207,8 @@ export default function App() {
   }
   const isWatched = (symbol) => watchlist.some(w => w.symbol === symbol)
 
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }) }, [messages])
+  // Once a reply has been revealed word by word, show it plainly from then on.
+  const markRevealed = (i) => setMessages(p => p[i]?.fresh ? p.map((m, j) => j === i ? { ...m, fresh: false } : m) : p)
 
   // Autocomplete (skipped once when analyzeStock fills the box itself)
   const skipSuggestRef = useRef(false)
@@ -251,9 +252,9 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         message       : userMsg,
         extra_context : stockContext,
       })
-      setMessages(p => [...p, { role: "bot", text: r.data.reply }])
+      setMessages(p => [...p, { role: "bot", text: r.data.reply, fresh: true }])   // fresh: shown word by word once
     } catch (err) {
-      setMessages(p => [...p, { role: "bot", text: `⚠️ ${chatErrorText(err)}` }])
+      setMessages(p => [...p, { role: "bot", text: chatErrorText(err), error: true }])
     } finally { setChatLoading(false) }
   }
 
@@ -349,7 +350,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       {/* ── PAGES ── */}
       <Routes>
         <Route path="/" element={<HomePage profile={profile} messageCount={messages.length - 1} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
-        <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />} />
+        <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} onRevealed={markRevealed} />} />
         <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
         <Route path="/stocks/:symbol" element={
           <StockRoute analyzeStock={analyzeStock} stockData={stockData}>

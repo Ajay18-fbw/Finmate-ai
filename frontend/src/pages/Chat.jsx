@@ -1,17 +1,25 @@
-import { useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { AlertCircle, BarChart3, SendHorizontal, Trash2 } from "lucide-react"
 import { ConfirmDialog } from "../components/ui/ConfirmDialog"
-import { Btn, ThinkDots } from "../components/ui/primitives"
+import { FormattedText } from "../features/chat/FormattedText"
+import { RevealText } from "../features/chat/RevealText"
+import styles from "./Chat.module.css"
 
-// ─── CHAT PAGE — CA + BROKER LEVEL ───────────────────────────────
-export function ChatPage({ messages, input, setInput, loading, sendMessage, onClearChat, chatEndRef, chatInputRef, lastStockData, riskProfile, T }) {
+const GENERAL_CHIPS = ["Am I saving enough for my goals?", "Compare tax regimes for me", "How do I rebalance my portfolio?", "How much emergency fund do I need?", "SIP kaise shuru karein?"]
+
+function Avatar() {
+  return <span className={styles.avatar} aria-hidden="true">₹</span>
+}
+
+// ─── AI CHAT ──────────────────────────────────────────────────────
+export function ChatPage({ messages, input, setInput, loading, sendMessage, onClearChat, chatEndRef, chatInputRef, lastStockData, riskProfile, onRevealed }) {
   const [rows, setRows] = useState(1)
   const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const listRef = useRef(null)
   const hasHistory = messages.length > 1
 
-  // Ask in a confirmation dialog first; clearing can't be undone.
-  const [confirmClear, setConfirmClear] = useState(false)
-  const clearChat = () => setConfirmClear(true)
   const doClear = async () => {
     setClearing(true)
     try { await onClearChat(); setConfirmClear(false); toast.success("Chat cleared") }
@@ -19,118 +27,106 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
     finally { setClearing(false) }
   }
 
-  // Context chips based on last analyzed stock
-  const stockCtxChips = lastStockData ? [
+  // Keep the newest message in view while a reply appears, unless the user scrolled up to read.
+  const nearBottom = useRef(true)
+  const onScroll = () => {
+    const el = listRef.current
+    if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+  }
+  const follow = useCallback(() => {
+    const el = listRef.current
+    if (el && nearBottom.current) el.scrollTop = el.scrollHeight
+  }, [])
+  useEffect(() => { nearBottom.current = true; follow() }, [messages.length, loading, follow])
+
+  const stockChips = lastStockData ? [
     `Should I buy ${lastStockData.name?.split(" ")[0]}?`,
     `What's the target price for ${lastStockData.symbol}?`,
-    `Where should I put my stop loss?`,
+    "Where should I put my stop loss?",
   ] : []
+  const chips = [...stockChips, ...GENERAL_CHIPS].slice(0, 5)
+  const pickChip = (q) => { setInput(q); setRows(1); chatInputRef.current?.focus() }
 
-  const generalChips = ["Am I saving enough for my goals?", "Compare tax regimes for me", "How to rebalance portfolio?", "How much emergency fund do I need?"]
-  const chips = [...stockCtxChips, ...generalChips].slice(0, 5)
-
-  const handleKey = e => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage() }
-  }
+  const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage() } }
 
   return (
-    <div className="fade-in" style={{ maxWidth: 780, margin: "0 auto", padding: "18px 20px 0", height: "calc(100vh - 130px)", display: "flex", flexDirection: "column" }}>
-
-      {/* Header */}
-      <div style={{ marginBottom: 12, paddingBottom: 12, borderBottom: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 38, height: 38, borderRadius: "50%", background: T.accentBg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>🤖</div>
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 500, color: T.text }}>FinMate AI — CA + Broker</div>
-            <div style={{ fontSize: 11, color: T.green, display: "flex", alignItems: "center", gap: 4 }}>
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: T.green, display: "inline-block", animation: "pulse 2s infinite" }} />
-              Online · Risk: <strong style={{ textTransform: "capitalize", marginLeft: 3 }}>{riskProfile}</strong>
-            </div>
+    <div className={`fade-in ${styles.page}`}>
+      <div className={`fm-card ${styles.card}`}>
+        {/* Header */}
+        <header className={styles.head}>
+          <Avatar />
+          <div className={styles.who}>
+            <h1 className={styles.name}>FinMate <span className="grad-text">AI</span></h1>
+            <div className={styles.status}><span className="live-dot" aria-hidden="true" /> Online · Risk: <b>{riskProfile}</b></div>
           </div>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {lastStockData && (
-            <div style={{ fontSize: 11, color: T.textSub, background: T.bgSub, border: `1px solid ${T.border}`, borderRadius: 8, padding: "5px 10px", display: "flex", alignItems: "center", gap: 6 }}>
-              <span style={{ color: T.accent }}>📊</span>
-              Context: <strong style={{ color: T.text, marginLeft: 3 }}>{lastStockData.symbol}</strong>
-            </div>
-          )}
-          {hasHistory && (
-            <button onClick={clearChat} disabled={clearing || loading} title="Delete this conversation"
-              style={{ fontSize: 11, color: T.textSub, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = T.redBd; e.currentTarget.style.color = T.red }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
-              {clearing ? "Clearing…" : "🗑 Clear chat"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Chips */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
-        {chips.map((q, i) => (
-          <button key={i} onClick={() => setInput(q)}
-            style={{ padding: "5px 12px", border: `1px solid ${T.border}`, borderRadius: 16, fontSize: 11, color: T.textSub, background: T.bg, transition: "all 0.15s" }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = T.accent; e.currentTarget.style.color = T.accent }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
-            {i < stockCtxChips.length ? "📊 " : ""}{q}
-          </button>
-        ))}
-      </div>
-
-      {/* Messages */}
-      <div style={{ flex: 1, overflowY: "auto", paddingRight: 4, paddingBottom: 8 }}>
-        {messages.map((msg, i) => (
-          <div key={i} className="fade-up" style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start", marginBottom: 14, alignItems: "flex-end", gap: 8 }}>
-            {msg.role === "bot" && (
-              <div style={{ width: 28, height: 28, borderRadius: "50%", background: T.accentBg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, flexShrink: 0 }}>🤖</div>
+          <div className={styles.headRight}>
+            {lastStockData && (
+              <span className={styles.context} title="Your last analysed stock is shared with FinMate">
+                <BarChart3 size={14} aria-hidden="true" /> Context: <b>{lastStockData.symbol}</b>
+              </span>
             )}
-            <div style={{
-              maxWidth: "74%", padding: "11px 15px", borderRadius: 12, fontSize: 13, lineHeight: 1.8, whiteSpace: "pre-wrap",
-              background: msg.role === "user" ? T.accent : T.bg,
-              color: msg.role === "user" ? "#fff" : T.text,
-              border: msg.role === "user" ? "none" : `1px solid ${T.border}`,
-              borderBottomLeftRadius: msg.role === "bot" ? 4 : 12,
-              borderBottomRightRadius: msg.role === "user" ? 4 : 12,
-            }}>
-              {msg.text}
-            </div>
+            {hasHistory && (
+              <button type="button" className={styles.clear} onClick={() => setConfirmClear(true)} disabled={clearing || loading}>
+                <Trash2 size={15} aria-hidden="true" /> {clearing ? "Clearing…" : "Clear chat"}
+              </button>
+            )}
           </div>
-        ))}
+        </header>
 
-        {loading && (
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 8, marginBottom: 14 }}>
-            <div style={{ width: 28, height: 28, borderRadius: "50%", background: T.accentBg, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13 }}>🤖</div>
-            <div style={{ padding: "11px 16px", border: `1px solid ${T.border}`, borderRadius: "12px 12px 12px 4px", background: T.bg }}>
-              <ThinkDots label="Analyzing" />
+        {/* Messages */}
+        <div ref={listRef} className={styles.list} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation with FinMate">
+          {!hasHistory && (
+            <div className={styles.intro}>
+              <div className={styles.introIll} aria-hidden="true">🤖</div>
+              <h2 className={styles.introTitle}>Ask FinMate anything</h2>
+              <p className={styles.introText}>Stocks, tax, SIPs or your goals, in English, Hindi or Hinglish. Answers use your real salary, goals and risk profile.</p>
             </div>
-          </div>
-        )}
-        <div ref={chatEndRef} />
-      </div>
-
-      {/* Input */}
-      <div style={{ paddingTop: 10, paddingBottom: 14, borderTop: `1px solid ${T.border}` }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-          <textarea ref={chatInputRef} value={input}
-            onChange={e => { setInput(e.target.value); setRows(Math.min(4, e.target.value.split("\n").length)) }}
-            onKeyDown={handleKey}
-            placeholder="Ask anything in English or Hindi — stock levels, tax saving, SIP, portfolio review..."
-            rows={rows}
-            style={{
-              flex: 1, padding: "11px 16px", fontSize: 13, resize: "none",
-              border: `1px solid ${T.borderEm}`, borderRadius: 10,
-              background: T.bg, color: T.text, outline: "none",
-              transition: "border-color 0.15s, box-shadow 0.15s", lineHeight: 1.6
-            }}
-            onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
-            onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
-          />
-          <Btn onClick={sendMessage} loading={loading} T={T} style={{ padding: "11px 18px", borderRadius: 10, flexShrink: 0, alignSelf: "flex-end" }}>
-            Send →
-          </Btn>
+          )}
+          {messages.map((m, i) => {
+            if (i === 0 && !hasHistory) return null          // the intro replaces the welcome note in a new chat
+            const me = m.role === "user"
+            return (
+              <div key={i} className={`${styles.row} ${me ? styles.mine : ""}`}>
+                {!me && <Avatar />}
+                <div className={`${styles.msg} ${me ? styles.me : styles.ai} ${m.error ? styles.err : ""}`}>
+                  {me ? <span className={styles.plain}>{m.text}</span>
+                    : m.error ? <><AlertCircle size={16} aria-hidden="true" /> <span>{m.text}</span></>
+                    : m.fresh ? <RevealText text={m.text} onProgress={follow} onDone={() => onRevealed?.(i)} />
+                    : <FormattedText text={m.text} />}
+                </div>
+              </div>
+            )
+          })}
+          {loading && (
+            <div className={styles.row}>
+              <Avatar />
+              <div className={`${styles.msg} ${styles.ai} ${styles.typing}`} role="status" aria-label="FinMate is typing"><i /><i /><i /></div>
+            </div>
+          )}
+          <div ref={chatEndRef} />
         </div>
-        <div style={{ fontSize: 10, color: T.textTer, marginTop: 6 }}>Enter to send · Shift+Enter for new line</div>
+
+        {/* Chips + input */}
+        <div className={styles.bottom}>
+          <div className={styles.chips}>
+            {chips.map((q, i) => (
+              <button key={q} type="button" className="chip" onClick={() => pickChip(q)}>
+                {i < stockChips.length && <BarChart3 size={13} aria-hidden="true" />}{q}
+              </button>
+            ))}
+          </div>
+          <form className={styles.inputRow} onSubmit={e => { e.preventDefault(); sendMessage() }}>
+            <label htmlFor="chat-input" className="sr-only">Message FinMate</label>
+            <textarea id="chat-input" ref={chatInputRef} value={input} rows={rows} className={`fm-input ${styles.input}`}
+              onChange={e => { setInput(e.target.value); setRows(Math.min(5, e.target.value.split("\n").length)) }}
+              onKeyDown={onKey} maxLength={2000} style={{ overflowY: rows > 1 ? "auto" : "hidden" }}
+              placeholder="Ask about stocks, tax, SIPs or goals…" />
+            <button type="submit" className={`fm-btn ${styles.send}`} disabled={loading || !input.trim()} aria-label="Send message">
+              <SendHorizontal size={18} aria-hidden="true" /><span className={styles.sendText}>Send</span>
+            </button>
+          </form>
+          <div className={styles.hint}>Enter to send · Shift+Enter for a new line · For education only, not SEBI-registered advice.</div>
+        </div>
       </div>
 
       <ConfirmDialog open={confirmClear} title="Clear this conversation?" confirmLabel="Clear chat" cancelLabel="Keep it" danger

@@ -47,7 +47,7 @@ export function AuthScreen({ onAuth, T }) {
   }
 
   return (
-    <div style={{ minHeight: "100vh", background: T.bgSub, display: "flex", alignItems: "center", justifyContent: "center", padding: 20, transition: "background 0.25s" }}>
+    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <div className="scale-in" style={{ width: "100%", maxWidth: 420 }}>
 
         {/* Logo */}
@@ -145,7 +145,7 @@ function AuthInput({ value, onChange, placeholder, type = "text", T, onEnter }) 
       onKeyDown={e => e.key === "Enter" && onEnter?.()}
       onFocus={() => setFoc(true)} onBlur={() => setFoc(false)}
       placeholder={placeholder}
-      style={{ width: "100%", padding: "11px 14px", fontSize: 13, border: `1px solid ${foc ? T.accent : T.borderEm}`, boxShadow: foc ? `0 0 0 3px ${T.accent}22` : "none", borderRadius: 8, background: T.bg, color: T.text, outline: "none", transition: "border-color 0.15s, box-shadow 0.15s" }}
+      style={{ width: "100%", padding: "11px 14px", fontSize: 13, border: `1px solid ${foc ? T.accent : T.borderEm}`, boxShadow: foc ? `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` : "none", borderRadius: 8, background: T.bg, color: T.text, outline: "none", transition: "border-color 0.15s, box-shadow 0.15s" }}
     />
   )
 }

@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from "react"
 import axios from "axios"
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router"
-import { MarketTicker } from "./components/layout/MarketTicker"
+import { Toaster, toast } from "sonner"
+import { Moon, Sun } from "lucide-react"
+import { AppShell } from "./components/layout/AppShell"
+import { CommandPalette } from "./components/layout/CommandPalette"
 import { Skeleton } from "./components/ui/primitives"
 import { WELCOME_MESSAGE, chatErrorText, historyToMessages } from "./features/chat/chatUtils"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
@@ -18,7 +21,8 @@ import { ScreenerPage } from "./pages/Screener"
 import { SipPage } from "./pages/Sip"
 import { StocksPage } from "./pages/Stocks"
 import { TaxPage } from "./pages/Tax"
-import { THEMES } from "./theme/themes"
+import { T } from "./theme/themes"
+import { useTheme } from "./theme/theme"
 
 // ─── ROUTES ───────────────────────────────────────────────────────
 // Each page has its own URL, so refresh, the back button and shared links keep you on it.
@@ -68,17 +72,18 @@ export default function App() {
   const handleAuth = (user) => { setAuthUser(user) }
   const uid = userId(authUser)
 
-  // Dark mode
-  const [darkMode, setDarkMode] = useState(() => {
-    try { return localStorage.getItem("fm-dark") === "true" } catch { return false }
-  })
-  const T = THEMES[darkMode ? "dark" : "light"]
+  // Light / dark theme (tokens in theme/tokens.css; T maps to them)
+  const { theme, toggleTheme } = useTheme(uid)
 
+  // Command palette: Ctrl+K / ⌘K anywhere
+  const [paletteOpen, setPaletteOpen] = useState(false)
   useEffect(() => {
-    document.body.style.background = T.bgSub
-    document.body.style.color = T.text
-    try { localStorage.setItem("fm-dark", darkMode) } catch { /* best effort: ignore */ }
-  }, [darkMode, T])
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(o => !o) }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 
   // Account profile from the server: the one source for salary, expenses, goals,
   // risk profile, trading style and watchlist. null until loaded.
@@ -92,11 +97,9 @@ export default function App() {
   // Nav: the page comes from the URL
   const navigate = useNavigate()
   const location = useLocation()
-  const tab = pageFromPath(location.pathname)
   const setTab = (key) => { if (pageFromPath(location.pathname) !== key) navigate(PAGE_PATHS[key] || "/") }
   const pathRef = useRef(location.pathname)
   useEffect(() => { pathRef.current = location.pathname }, [location.pathname])
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   // Chat state
   const [messages, setMessages] = useState([WELCOME_MESSAGE])
@@ -197,10 +200,10 @@ export default function App() {
   }
 
   const addToWatchlist = (symbol, name) => {
-    setWatchlist(prev => {
-      if (prev.find(w => w.symbol === symbol)) return prev
-      return [...prev, { symbol, name }]
-    })
+    if (!profile) return
+    if (watchlist.some(w => w.symbol === symbol)) { toast(`${symbol} is already on your watchlist`); return }
+    setWatchlist(prev => prev.some(w => w.symbol === symbol) ? prev : [...prev, { symbol, name }])
+    toast.success("Added to watchlist", { description: name ? `${name} (${symbol})` : symbol })
   }
   const isWatched = (symbol) => watchlist.some(w => w.symbol === symbol)
 
@@ -281,7 +284,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     try {
       const r = await axios.post(`${API}/tax`, { annual_salary: parseInt(taxForm.annual_salary) || 0, investments_80c: parseInt(taxForm.investments_80c) || 0, insurance_80d: parseInt(taxForm.insurance_80d) || 0, hra: parseInt(taxForm.hra) || 0 })
       setTaxResult(r.data.result)
-    } catch { alert("Couldn't calculate tax right now. Please try again.") }
+    } catch { toast.error("Couldn't calculate tax right now. Please try again.") }
     finally { setTaxLoading(false) }
   }
 
@@ -293,19 +296,21 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         : { mode: "goal", target_amount: parseInt(sipForm.target_amount) || 0, annual_return: parseFloat(sipForm.goal_return) || 12, years: parseInt(sipForm.goal_years) || 10 }
       const r = await axios.post(`${API}/sip`, payload)
       setSipResult(r.data)
-    } catch { alert("Couldn't calculate the SIP right now. Please try again.") }
+    } catch { toast.error("Couldn't calculate the SIP right now. Please try again.") }
     finally { setSipLoading(false) }
   }
 
-  const tabs = [{ key: "home", label: "Home", icon: "🏠" }, { key: "chat", label: "AI Chat", icon: "💬" }, { key: "stocks", label: "Stocks", icon: "📊" }, { key: "screener", label: "Screener", icon: "🔍" }, { key: "news", label: "News", icon: "📰" }, { key: "compare", label: "Compare", icon: "⚖️" }, { key: "tax", label: "Tax", icon: "🧾" }, { key: "sip", label: "SIP", icon: "📈" }, { key: "profile", label: "Profile", icon: "👤" }]
+  const toaster = <Toaster theme={theme} position="bottom-right" closeButton mobileOffset={{ bottom: 80 }} />
+  const backdrop = <div className="fm-backdrop" aria-hidden="true"><i /><i /><i /></div>
 
   // Loading check
   if (!authChecked) {
     return (
-      <div style={{ minHeight: "100vh", background: T.bgSub, display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 40, marginBottom: 12 }}>💰</div>
-          <div style={{ fontSize: 14, color: T.textSub }}>Loading FinMate AI...</div>
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {backdrop}
+        <div style={{ textAlign: "center" }} role="status">
+          <div style={{ width: 48, height: 48, margin: "0 auto 14px", borderRadius: 14, background: "var(--grad)", color: "#fff", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 800 }} aria-hidden="true">₹</div>
+          <div style={{ fontSize: 14, color: T.textSub }}>Loading FinMate AI…</div>
         </div>
       </div>
     )
@@ -314,110 +319,32 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
   // Not logged in — show auth screen
   if (!authUser) {
     return (
-      <div style={{ background: T.bgSub, minHeight: "100vh", transition: "background 0.25s" }}>
-        <div style={{ position: "fixed", top: 16, right: 16, zIndex: 999 }}>
-          <button onClick={() => setDarkMode(!darkMode)}
-            style={{ width: 36, height: 20, borderRadius: 12, background: darkMode ? T.accent : T.bgTer, border: `1px solid ${T.borderEm}`, position: "relative", transition: "background 0.25s", cursor: "pointer" }}>
-            <span style={{ position: "absolute", top: 2, left: darkMode ? 17 : 2, width: 14, height: 14, borderRadius: "50%", background: darkMode ? "#fff" : T.textSub, transition: "left 0.2s", fontSize: 8, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {darkMode ? "🌙" : "☀️"}
-            </span>
-          </button>
-        </div>
+      <div style={{ minHeight: "100vh" }}>
+        {backdrop}
+        <button onClick={toggleTheme} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          style={{ position: "fixed", top: 16, right: 16, zIndex: 999, width: 38, height: 38, display: "grid", placeItems: "center", borderRadius: 11, border: `1px solid ${T.border}`, background: "var(--glass)", color: T.text }}>
+          {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
         <AuthScreen onAuth={handleAuth} T={T} />
+        {toaster}
       </div>
     )
   }
 
+  const onStockPage = location.pathname.startsWith("/stocks")
   return (
-    <div style={{ background: T.bgSub, minHeight: "100vh", color: T.text, transition: "background 0.25s, color 0.25s" }}>
+    <>
+      {backdrop}
 
       {/* First-login setup wizard */}
       {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} T={T} />}
 
-      {/* ── TOPBAR ── */}
-      <div style={{ position: "sticky", top: 0, zIndex: 300, background: T.navBg, backdropFilter: "blur(12px)", borderBottom: `1px solid ${T.border}`, padding: "0 20px", height: 52, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, transition: "background 0.25s, border-color 0.25s" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          <span style={{ fontSize: 20 }}>💰</span>
-          <span style={{ fontSize: 15, fontWeight: 600, color: T.text }}>FinMate</span>
-          <span style={{ fontSize: 15, fontWeight: 600, color: T.accent }}>AI</span>
-          <span className="desktop-only" style={{ fontSize: 10, color: T.accent, background: T.accentBg, padding: "2px 8px", borderRadius: 20, fontWeight: 600, marginLeft: 2 }}>BETA</span>
-        </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={(to) => navigate(to)}
+        theme={theme} onToggleTheme={toggleTheme} onSignOut={logout}
+        currentStock={onStockPage && stockData ? { symbol: stockData.symbol, name: stockData.name } : null}
+        isWatched={isWatched} onAddToWatchlist={addToWatchlist} />
 
-        <nav className="desktop-only" style={{ gap: 2 }}>
-          {tabs.map(tab_ => (
-            <button key={tab_.key} onClick={() => setTab(tab_.key)} style={{ padding: "6px 14px", borderRadius: 7, fontSize: 13, fontWeight: 500, background: tab === tab_.key ? T.bgTer : "transparent", color: tab === tab_.key ? T.text : T.textSub, border: `1px solid ${tab === tab_.key ? T.border : "transparent"}`, transition: "all 0.15s" }}>
-              {tab_.icon} {tab_.label}
-            </button>
-          ))}
-        </nav>
-
-        {/* Right controls */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-
-          {/* Dark mode toggle */}
-          <button onClick={() => setDarkMode(!darkMode)}
-            title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-            style={{ width: 36, height: 20, borderRadius: 12, background: darkMode ? T.accent : T.bgTer, border: `1px solid ${T.borderEm}`, position: "relative", transition: "background 0.25s", flexShrink: 0, cursor: "pointer" }}>
-            <span style={{ position: "absolute", top: 2, left: darkMode ? 17 : 2, width: 14, height: 14, borderRadius: "50%", background: darkMode ? "#fff" : T.textSub, transition: "left 0.2s", fontSize: 8, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {darkMode ? "🌙" : "☀️"}
-            </span>
-          </button>
-
-          {/* User pill — avatar + name, click → profile */}
-          <button className="desktop-only" onClick={() => setTab("profile")}
-            style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 12px 5px 6px", borderRadius: 20, border: `1px solid ${T.border}`, background: T.bgSub, cursor: "pointer", transition: "all 0.15s" }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = T.accent; e.currentTarget.style.background = T.accentBg }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.background = T.bgSub }}>
-            <div style={{ width: 24, height: 24, borderRadius: "50%", background: T.accent, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700, color: "#fff", flexShrink: 0 }}>
-              {authUser?.name?.charAt(0)?.toUpperCase() || "U"}
-            </div>
-            <span style={{ fontSize: 12, fontWeight: 500, color: T.text }}>{authUser?.name?.split(" ")[0]}</span>
-          </button>
-
-          {/* Sign out (desktop; mobile has it in the menu) */}
-          <button className="desktop-only" onClick={logout} title="Sign out"
-            style={{ alignItems: "center", gap: 4, padding: "5px 10px", borderRadius: 20, border: `1px solid ${T.border}`, background: T.bgSub, fontSize: 12, color: T.textSub, cursor: "pointer", transition: "all 0.15s" }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = T.redBd; e.currentTarget.style.color = T.red }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.textSub }}>
-            🚪 Sign out
-          </button>
-
-          {/* Mobile hamburger */}
-          <button className="mobile-only" onClick={() => setMobileMenuOpen(!mobileMenuOpen)} style={{ fontSize: 20, padding: 4, color: T.textSub }}>
-            {mobileMenuOpen ? "✕" : "☰"}
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile menu */}
-      {mobileMenuOpen && (
-        <div className="mobile-only fade-in" style={{ position: "fixed", top: 52, left: 0, right: 0, bottom: 0, background: T.bg, zIndex: 250, flexDirection: "column", padding: 16, gap: 4 }}>
-          {tabs.map(tab_ => (
-            <button key={tab_.key} onClick={() => { setTab(tab_.key); setMobileMenuOpen(false) }}
-              style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 16px", borderRadius: 10, fontSize: 14, fontWeight: 500, background: tab === tab_.key ? T.accentBg : "transparent", color: tab === tab_.key ? T.accent : T.text, width: "100%", transition: "all 0.15s" }}>
-              <span style={{ fontSize: 20 }}>{tab_.icon}</span> {tab_.label}
-            </button>
-          ))}
-          <div style={{ marginTop: "auto", padding: "12px 0" }}>
-            <button onClick={() => { setDarkMode(!darkMode); setMobileMenuOpen(false) }} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, fontSize: 14, color: T.text, width: "100%" }}>
-              <span style={{ fontSize: 20 }}>{darkMode ? "☀️" : "🌙"}</span> {darkMode ? "Light mode" : "Dark mode"}
-            </button>
-            <button onClick={logout}
-              style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, fontSize: 14, color: T.red, width: "100%", border: `1px solid ${T.redBd}`, background: T.redBg, marginTop: 4 }}>
-              <span style={{ fontSize: 20 }}>🚪</span> Sign out
-            </button>
-            <button onClick={() => { setTab("profile"); setMobileMenuOpen(false) }} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, fontSize: 14, color: T.text, width: "100%" }}>
-              <span style={{ fontSize: 20 }}>👤</span> My Profile
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── TICKER ── */}
-      <div style={{ background: T.bg, borderBottom: `1px solid ${T.border}`, padding: "8px 20px", overflow: "hidden", transition: "background 0.25s" }}>
-        <MarketTicker T={T} />
-      </div>
-
+      <AppShell user={authUser} theme={theme} onToggleTheme={toggleTheme} onOpenPalette={() => setPaletteOpen(true)} onSignOut={logout}>
       {/* ── PAGES ── */}
       <Routes>
         <Route path="/" element={<HomePage setTab={setTab} setInput={setInput} chatInputRef={chatInputRef} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} />} />
@@ -440,23 +367,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
-      {/* ── BOTTOM NAV (mobile) ── */}
-      <div className="mobile-only" style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: T.navBg, backdropFilter: "blur(10px)", borderTop: `1px solid ${T.border}`, zIndex: 200 }}>
-        {tabs.map(tab_ => (
-          <button key={tab_.key} onClick={() => setTab(tab_.key)}
-            style={{ flex: 1, padding: "10px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, fontSize: 10, fontWeight: 500, color: tab === tab_.key ? T.accent : T.textTer, transition: "color 0.15s", minWidth: 0 }}>
-            <span style={{ fontSize: 18 }}>{tab_.icon}</span>
-            {tab_.label}
-          </button>
-        ))}
-      </div>
-
-      {/* ── FOOTER ── */}
-      <div style={{ borderTop: `1px solid ${T.border}`, padding: "14px 20px", textAlign: "center", background: T.bg, marginBottom: 60, transition: "background 0.25s" }}>
-        <p style={{ fontSize: 11, color: T.textTer, lineHeight: 1.8 }}>
-          💰 FinMate AI · Built by Ajay Singh | SAU · Data sourced via Yahoo Finance
-        </p>
-      </div>
-    </div>
+      </AppShell>
+      {toaster}
+    </>
   )
 }

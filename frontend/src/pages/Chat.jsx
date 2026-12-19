@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { toast } from "sonner"
+import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import { Btn, ThinkDots } from "../components/ui/primitives"
 
 // ─── CHAT PAGE — CA + BROKER LEVEL ───────────────────────────────
@@ -7,10 +9,13 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
   const [clearing, setClearing] = useState(false)
   const hasHistory = messages.length > 1
 
-  const clearChat = async () => {
-    if (!window.confirm("Clear this conversation? FinMate will also forget it.")) return
+  // Ask in a confirmation dialog first; clearing can't be undone.
+  const [confirmClear, setConfirmClear] = useState(false)
+  const clearChat = () => setConfirmClear(true)
+  const doClear = async () => {
     setClearing(true)
-    try { await onClearChat() } catch { window.alert("Couldn't clear the chat. Please try again.") }
+    try { await onClearChat(); setConfirmClear(false); toast.success("Chat cleared") }
+    catch { toast.error("Couldn't clear the chat. Please try again.") }
     finally { setClearing(false) }
   }
 
@@ -118,7 +123,7 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
               background: T.bg, color: T.text, outline: "none",
               transition: "border-color 0.15s, box-shadow 0.15s", lineHeight: 1.6
             }}
-            onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px ${T.accent}22` }}
+            onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
             onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
           />
           <Btn onClick={sendMessage} loading={loading} T={T} style={{ padding: "11px 18px", borderRadius: 10, flexShrink: 0, alignSelf: "flex-end" }}>
@@ -127,6 +132,11 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
         </div>
         <div style={{ fontSize: 10, color: T.textTer, marginTop: 6 }}>Enter to send · Shift+Enter for new line</div>
       </div>
+
+      <ConfirmDialog open={confirmClear} title="Clear this conversation?" confirmLabel="Clear chat" cancelLabel="Keep it" danger
+        busy={clearing} onConfirm={doClear} onCancel={() => setConfirmClear(false)}>
+        Every message in this chat will be deleted, and FinMate will forget it. This can't be undone.
+      </ConfirmDialog>
     </div>
   )
 }

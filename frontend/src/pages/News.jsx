@@ -41,7 +41,7 @@ export function NewsPage({ T }) {
           onKeyDown={e => e.key === "Enter" && fetchNews(inputVal)}
           placeholder="Stock symbol or name — e.g. RELIANCE.NS, TCS, BTC-USD..."
           style={{ flex: 1, padding: "11px 16px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 10, background: T.bg, color: T.text, outline: "none", transition: "border-color 0.15s, box-shadow 0.15s" }}
-          onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px ${T.accent}22` }}
+          onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
           onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
         />
         <button onClick={() => fetchNews(inputVal)}

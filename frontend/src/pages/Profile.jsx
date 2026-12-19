@@ -1,5 +1,7 @@
 import { useState } from "react"
 import axios from "axios"
+import { toast } from "sonner"
+import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import { Btn, ThinkDots } from "../components/ui/primitives"
 import { API } from "../lib/api"
 import { EMPTY_LIST, inr } from "../lib/format"
@@ -21,8 +23,8 @@ function GoalsSection({ goals, onGoalsChange, T }) {
   }
   const call = async (fn) => {
     setBusy(true); setError("")
-    try { const r = await fn(); onGoalsChange(r.data.goals); setEditId(null) }
-    catch (err) { setError(typeof err.response?.data?.detail === "string" ? err.response.data.detail : "Couldn't save the goal. Check the values and try again.") }
+    try { const r = await fn(); onGoalsChange(r.data.goals); setEditId(null); return true }
+    catch (err) { setError(typeof err.response?.data?.detail === "string" ? err.response.data.detail : "Couldn't save the goal. Check the values and try again."); return false }
     finally { setBusy(false) }
   }
   const save = () => {
@@ -30,9 +32,22 @@ function GoalsSection({ goals, onGoalsChange, T }) {
     if (!body.name || body.target_amount <= 0) { setError("Give the goal a name and an amount."); return }
     call(() => editId === "new" ? axios.post(`${API}/goals`, body) : axios.put(`${API}/goals/${encodeURIComponent(editId)}`, body))
   }
-  const remove = (g) => {
-    if (!window.confirm(`Delete the goal “${g.name}”?`)) return
-    call(() => axios.delete(`${API}/goals/${encodeURIComponent(g.id)}`))
+  // Ask in a confirmation dialog first, then delete.
+  const [pendingDelete, setPendingDelete] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const remove = (g) => setPendingDelete(g)
+  const doRemove = async () => {
+    const g = pendingDelete
+    setDeleting(true)
+    try {
+      const r = await axios.delete(`${API}/goals/${encodeURIComponent(g.id)}`)
+      onGoalsChange(r.data.goals)
+      toast.success(`Deleted “${g.name}”`)
+    } catch {
+      toast.error(`Couldn't delete “${g.name}”. Please try again.`)
+    } finally {
+      setDeleting(false); setPendingDelete(null)
+    }
   }
   const input = (key, placeholder, type = "text") => (
     <input type={type} min={type === "number" ? "0" : undefined} value={form[key]} placeholder={placeholder}
@@ -45,7 +60,7 @@ function GoalsSection({ goals, onGoalsChange, T }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
         <div style={{ fontSize: 11, fontWeight: 600, color: T.textTer, textTransform: "uppercase", letterSpacing: "1px" }}>Goals ({goals.length})</div>
         {editId === null && (
-          <button onClick={() => open(null)} style={{ fontSize: 12, fontWeight: 500, color: T.accent, background: T.accentBg, border: `1px solid ${T.accent}33`, borderRadius: 8, padding: "5px 12px", cursor: "pointer" }}>
+          <button onClick={() => open(null)} style={{ fontSize: 12, fontWeight: 500, color: T.accent, background: T.accentBg, border: `1px solid color-mix(in srgb, ${T.accent} 20%, transparent)`, borderRadius: 8, padding: "5px 12px", cursor: "pointer" }}>
             + Add goal
           </button>
         )}
@@ -86,7 +101,7 @@ function GoalsSection({ goals, onGoalsChange, T }) {
       </div>
 
       {editId !== null && (
-        <div className="fade-in" style={{ marginTop: 12, border: `1px solid ${T.accent}55`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="fade-in" style={{ marginTop: 12, border: `1px solid color-mix(in srgb, ${T.accent} 33%, transparent)`, borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: T.text }}>{editId === "new" ? "New goal" : "Edit goal"}</div>
           {input("name", "Goal name, e.g. Emergency fund")}
           <div className="three-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
@@ -102,6 +117,11 @@ function GoalsSection({ goals, onGoalsChange, T }) {
         </div>
       )}
       {error && editId === null && <div style={{ fontSize: 12, color: T.red, marginTop: 10 }}>{error}</div>}
+
+      <ConfirmDialog open={Boolean(pendingDelete)} title="Delete this goal?" confirmLabel="Delete goal" danger
+        busy={deleting} onConfirm={doRemove} onCancel={() => setPendingDelete(null)}>
+        “{pendingDelete?.name}” and its saved progress will be removed. This can't be undone.
+      </ConfirmDialog>
     </div>
   )
 }
@@ -165,14 +185,14 @@ export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, o
 
       {/* ── Avatar + Info Card ── */}
       <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 16, padding: "24px 24px 20px", marginBottom: 14, display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
-        <div style={{ width: 72, height: 72, borderRadius: "50%", background: T.accentBg, border: `2px solid ${T.accent}44`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28, fontWeight: 700, color: T.accent, flexShrink: 0 }}>
+        <div style={{ width: 72, height: 72, borderRadius: "50%", background: T.accentBg, border: `2px solid color-mix(in srgb, ${T.accent} 27%, transparent)`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28, fontWeight: 700, color: T.accent, flexShrink: 0 }}>
           {authUser?.name?.charAt(0)?.toUpperCase() || "U"}
         </div>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 20, fontWeight: 600, color: T.text, marginBottom: 4 }}>{authUser?.name}</div>
           <div style={{ fontSize: 13, color: T.textSub, marginBottom: 6 }}>{authUser?.email}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, padding: "3px 10px", borderRadius: 20, background: T.accentBg, color: T.accent, border: `1px solid ${T.accent}33` }}>
+            <span style={{ fontSize: 11, padding: "3px 10px", borderRadius: 20, background: T.accentBg, color: T.accent, border: `1px solid color-mix(in srgb, ${T.accent} 20%, transparent)` }}>
               {riskOptions.find(r => r.key === risk)?.icon} {riskOptions.find(r => r.key === risk)?.label}
             </span>
             <span style={{ fontSize: 11, padding: "3px 10px", borderRadius: 20, background: T.bgSub, color: T.textSub, border: `1px solid ${T.border}` }}>
@@ -212,7 +232,7 @@ export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, o
               <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{f.label}</label>
               <input type="number" value={f.val} onChange={e => f.set(parseInt(e.target.value) || 0)}
                 style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }}
-                onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px ${T.accent}22` }}
+                onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
                 onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
               />
             </div>
@@ -310,7 +330,7 @@ export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, o
                   <label style={{ display: "block", fontSize: 12, color: T.textSub, marginBottom: 5 }}>{f.label}</label>
                   <input type="password" value={f.val} onChange={e => f.set(e.target.value)}
                     style={{ width: "100%", padding: "10px 14px", fontSize: 13, border: `1px solid ${T.borderEm}`, borderRadius: 8, background: T.bg, color: T.text, outline: "none" }}
-                    onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px ${T.accent}22` }}
+                    onFocus={e => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` }}
                     onBlur={e => { e.target.style.borderColor = T.borderEm; e.target.style.boxShadow = "none" }}
                   />
                 </div>

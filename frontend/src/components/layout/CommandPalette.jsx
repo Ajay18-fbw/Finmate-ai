@@ -1,23 +1,26 @@
 import { useEffect, useState } from "react"
 import { Command } from "cmdk"
 import axios from "axios"
-import { ArrowRight, ChartLine, LogOut, MessageSquare, Moon, Search, Star, Sun } from "lucide-react"
+import { ArrowRight, ChartLine, LogOut, MessageSquare, Moon, Search, SquarePen, Star, Sun } from "lucide-react"
 import { API } from "../../lib/api"
 import { NAV, PROFILE } from "./nav"
 import styles from "./CommandPalette.module.css"
 
 const PAGES = [...NAV, PROFILE]
+const NO_CHATS = []
 // A page whose name starts with the query ("tax" → Tax) beats stock results.
 const pageNamed = (term) => term && PAGES.find(p => p.label.toLowerCase().startsWith(term.toLowerCase()))
+// So does "New chat" ("new c…"); "new" alone still means the News page.
+const newChatNamed = (term) => term.length > 3 && "new chat".startsWith(term.toLowerCase())
 
 // ─── Command palette (Ctrl+K / ⌘K) ────────────────────────────────
-// Stocks (live search), pages and actions, all from the keyboard.
+// Stocks (live search), pages, recent chats and actions, all from the keyboard.
 // Mounted only while open, so it starts empty every time.
 export function CommandPalette({ open, ...props }) {
   return open ? <Palette {...props} /> : null
 }
 
-function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, currentStock, isWatched, onAddToWatchlist }) {
+function Palette({ onClose, onNavigate, conversations = NO_CHATS, theme, onToggleTheme, onSignOut, currentStock, isWatched, onAddToWatchlist }) {
   const [query, setQuery] = useState("")
   const [found, setFound] = useState({ term: "", results: [] })
   const [selected, setSelected] = useState("")   // highlighted item (cmdk value)
@@ -39,15 +42,17 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
         if (cancelled) return
         const results = r.data.results || []
         setFound({ term, results })
-        // New results: highlight the best match, so Enter opens it.
+        // New results: highlight the best match, so Enter opens it (page, New chat, stock, a chat's title).
         const page = pageNamed(term)
-        setSelected(page ? `page:${page.to}` : results.length ? `stock:${results[0].symbol}` : `analyse:${term}`)
+        const chatHit = conversations.find(c => c.title.toLowerCase().includes(term.toLowerCase()))
+        setSelected(page ? `page:${page.to}` : newChatNamed(term) ? "action:new-chat"
+          : results.length ? `stock:${results[0].symbol}` : chatHit ? `chat:${chatHit.id}` : `analyse:${term}`)
       } catch {
         if (!cancelled) setFound({ term, results: [] })
       }
     }, 220)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [term])
+  }, [term, conversations])
 
   const lower = term.toLowerCase()
   const matches = (...texts) => !lower || texts.some(x => (x || "").toLowerCase().includes(lower))
@@ -57,7 +62,7 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
 
   const pages = PAGES.filter(p => matches(p.label, p.keywords))
   const actions = [
-    { id: "chat", label: "Ask FinMate AI", icon: MessageSquare, keywords: "chat question new", run: () => onNavigate("/chat") },
+    { id: "new-chat", label: "New chat", icon: SquarePen, keywords: "ask finmate ai chat question conversation", run: () => onNavigate("/chat", { state: { newChat: true } }) },
     currentStock && !isWatched(currentStock.symbol) && {
       id: "watch", label: `Add ${currentStock.symbol} to watchlist`, icon: Star, keywords: "watchlist star save track",
       run: () => onAddToWatchlist(currentStock.symbol, currentStock.name),
@@ -65,6 +70,9 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
     { id: "theme", label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", icon: theme === "dark" ? Sun : Moon, keywords: "theme dark light mode appearance", run: onToggleTheme },
     { id: "signout", label: "Sign out", icon: LogOut, keywords: "logout log out exit", run: onSignOut },
   ].filter(a => a && matches(a.label, a.keywords))
+
+  // Chats: the 5 most recent, or those whose title matches.
+  const chats = (lower ? conversations.filter(c => c.title.toLowerCase().includes(lower)) : conversations).slice(0, lower ? 6 : 5)
 
   const pick = (run) => { onClose(); run() }
   const openStock = (sym) => pick(() => onNavigate(`/stocks/${encodeURIComponent(sym)}`))
@@ -111,6 +119,16 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
       })}
     </Command.Group>
   )
+  const chatGroup = chats.length > 0 && (
+    <Command.Group heading={lower ? "Chats" : "Recent chats"}>
+      {chats.map(c => (
+        <Command.Item key={c.id} value={`chat:${c.id}`} className={styles.item} onSelect={() => pick(() => onNavigate(`/chat/${c.id}`))}>
+          <MessageSquare size={17} aria-hidden="true" />
+          <span className={styles.itemText}>{c.title}</span>
+        </Command.Item>
+      ))}
+    </Command.Group>
+  )
   const pagesFirst = Boolean(pageNamed(term))
 
   const onKeyDown = (e) => {
@@ -121,12 +139,12 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
   return (
     <div className={styles.overlay} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className={styles.panel} role="dialog" aria-modal="true" aria-label="Search FinMate">
-        <Command label="Search stocks, pages and actions" shouldFilter={false} loop onKeyDown={onKeyDown}
+        <Command label="Search stocks, pages, chats and actions" shouldFilter={false} loop onKeyDown={onKeyDown}
           value={selected} onValueChange={setSelected}>
           <div className={styles.inputRow}>
             <Search size={18} aria-hidden="true" />
             <Command.Input autoFocus value={query} onValueChange={setQuery} className={styles.input}
-              placeholder="Search stocks, pages and actions…" />
+              placeholder="Search stocks, pages, chats and actions…" />
             <kbd className={styles.kbd}>Esc</kbd>
           </div>
 
@@ -135,6 +153,7 @@ function Palette({ onClose, onNavigate, theme, onToggleTheme, onSignOut, current
 
             {pagesFirst ? pageGroup : stockGroup}
             {pagesFirst ? stockGroup : pageGroup}
+            {chatGroup}
             {actionGroup}
           </Command.List>
 

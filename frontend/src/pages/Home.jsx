@@ -51,12 +51,13 @@ function Stat({ title, glow, children, visual, foot }) {
 }
 
 // ─── HOME ─────────────────────────────────────────────────────────
-export function HomePage({ profile, messageCount = 0, watchlist, setWatchlist, setInput, chatInputRef }) {
+export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInput, chatInputRef }) {
   const navigate = useNavigate()
   const { prices, loading: pricesLoading } = useWatchlistPrices(watchlist)
   const market = indianMarketStatus()
 
-  const ask = (q) => { setInput(q); navigate("/chat"); setTimeout(() => chatInputRef.current?.focus(), 100) }
+  const newChat = () => navigate("/chat", { state: { newChat: true } })
+  const ask = (q) => { setInput(q); newChat(); setTimeout(() => chatInputRef.current?.focus(), 100) }
 
   // Real numbers for the stat cards
   const salary = profile?.salary || 0, expenses = profile?.expenses || 0
@@ -83,7 +84,7 @@ export function HomePage({ profile, messageCount = 0, watchlist, setWatchlist, s
           <h1 className={styles.h1}>Your personal <span className="grad-text">CA, broker</span> and money coach.</h1>
           <p className={styles.heroText}>Live markets, AI stock reports, tax planning and goal tracking, in English or Hindi. Built for Indian investors.</p>
           <div className={styles.cta}>
-            <button className={`fm-btn ${styles.big}`} onClick={() => navigate("/chat")}>Ask FinMate AI →</button>
+            <button className={`fm-btn ${styles.big}`} onClick={newChat}>Ask FinMate AI →</button>
             <button className={`btn-ghost ${styles.big}`} onClick={() => navigate("/stocks")}>Analyse a stock</button>
           </div>
           <div className={styles.trust}>
@@ -129,9 +130,11 @@ export function HomePage({ profile, messageCount = 0, watchlist, setWatchlist, s
               : <span className={styles.na}>—</span>}
           </Stat>
 
-          <Stat title="Chats with FinMate" foot={<button className={styles.link} onClick={() => navigate("/chat")}>{messageCount > 0 ? "Continue the chat →" : "Ask your first question →"}</button>}
+          <Stat title="Chats with FinMate" foot={chats.length
+              ? <button className={styles.link} onClick={() => navigate(`/chat/${chats[0].id}`)}>Continue your last chat →</button>
+              : <button className={styles.link} onClick={newChat}>Ask your first question →</button>}
             visual={<span className={styles.chatIc}>💬</span>}>
-            <Counter value={Math.max(0, messageCount)} />
+            <Counter value={chats.length} />
           </Stat>
         </div>
       </Reveal>

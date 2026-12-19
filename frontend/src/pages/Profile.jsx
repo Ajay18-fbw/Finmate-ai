@@ -173,7 +173,7 @@ function PasswordSection() {
   )
 }
 
-export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, onRerunSetup, messageCount, watchlist }) {
+export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, onRerunSetup, chatCount = 0, watchlist }) {
   const id = useId()
   const navigate = useNavigate()
   const [saving, setSaving] = useState(false)
@@ -215,7 +215,7 @@ export function ProfilePage({ authUser, profile, onSaveProfile, onGoalsChange, o
       <div className={styles.stats}>
         {[
           { icon: <Star size={18} />, label: "On your watchlist", value: watchlist.length, c: "var(--warn)" },
-          { icon: <MessageSquare size={18} />, label: "Chat messages", value: Math.max(0, messageCount), c: "var(--a1)" },
+          { icon: <MessageSquare size={18} />, label: "Chats", value: chatCount, c: "var(--a1)" },
           { icon: <Target size={18} />, label: "Goals set", value: goals.length, c: "var(--up)" },
         ].map(s => (
           <div key={s.label} className={`fm-card ${styles.stat}`} style={{ "--c": s.c }}>

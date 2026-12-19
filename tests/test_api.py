@@ -65,7 +65,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client", "market_summary"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -195,6 +195,9 @@ class ProfileApiTest(ApiTestCase):
         reg = self.register(f"p{id(self)}@example.com")
         self.uid = reg["user"]["id"]
         self.h = {"Authorization": f"Bearer {reg['token']}"}
+        # A new chat also asks the AI for a title; stub that so `create` sees only chat calls.
+        titles = mock.patch.object(main, "ai_title", return_value="Test chat")
+        titles.start(); self.addCleanup(titles.stop)
 
     def update(self, **patch):
         return self.client.post("/auth/update-profile", headers=self.h, json=patch)
@@ -268,11 +271,13 @@ class ProfileApiTest(ApiTestCase):
             self.assertEqual(ac.reply_language(message), language, message)
 
     def test_chat_prompt_asks_for_the_users_language(self):
+        conversation = {}                                        # the first message starts a chat
         for message, expected in (("How do I start a SIP?", "Reply in English."),
                                   ("SIP kaise shuru karun?", "Reply in Hinglish"),
                                   ("SIP कैसे शुरू करूं?", "Reply in Hindi, written in Devanagari")):
             with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("ok")) as create:
-                self.client.post("/chat", headers=self.h, json={"message": message})
+                r = self.client.post("/chat", headers=self.h, json={"message": message, **conversation})
+            conversation = {"conversation_id": r.json()["conversation_id"]}
             msgs = create.call_args.kwargs["messages"]
             self.assertIn(expected, msgs[1]["content"], message)
             self.assertNotIn("Hinglish —", msgs[1]["content"])   # no fixed Hinglish rule any more
@@ -297,9 +302,10 @@ class ProfileApiTest(ApiTestCase):
         self.assertEqual(main.drop_greeting("Hi there!"), "Hi there!")      # never return an empty reply
         replies = [ai_reply("Namaste User! 🙏\n\nStart with ₹5,000."), ai_reply("Namaste User! 🙏\n\nAdd PPF.")]
         with mock.patch.object(main.client.chat.completions, "create", side_effect=replies):
-            first  = self.client.post("/chat", headers=self.h, json={"message": "How do I start?"}).json()["reply"]
-            second = self.client.post("/chat", headers=self.h, json={"message": "What next?"}).json()["reply"]
-        self.assertTrue(first.startswith("Namaste"))                  # the first reply may greet
+            first  = self.client.post("/chat", headers=self.h, json={"message": "How do I start?"}).json()
+            second = self.client.post("/chat", headers=self.h, json={"message": "What next?",
+                                      "conversation_id": first["conversation_id"]}).json()["reply"]
+        self.assertTrue(first["reply"].startswith("Namaste"))         # the first reply may greet
         self.assertEqual(second, "Add PPF.")
 
     def test_chat_requires_login_and_a_message(self):
@@ -345,6 +351,207 @@ class ProfileApiTest(ApiTestCase):
         self.assertEqual(self.client.get("/watchlist", headers=self.h).json()["watchlist"], [])
         too_many = {"watchlist": [{"symbol": f"S{i}"} for i in range(51)]}
         self.assertEqual(self.client.put("/watchlist", headers=self.h, json=too_many).status_code, 422)
+
+
+class ConversationApiTest(ApiTestCase):
+    """Multiple chats: create, rename, delete, separate context, the move of old chats,
+    and nobody can read, change or post into someone else's conversation."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.login(f"c{id(self)}@example.com")
+        self.other = self.login(f"o{id(self)}@example.com")
+        titles = mock.patch.object(main, "ai_title", side_effect=lambda m: f"About {m[:12]}")
+        ai = mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("Answer."))
+        self.titles, self.create = titles.start(), ai.start()
+        self.addCleanup(titles.stop); self.addCleanup(ai.stop)
+
+    def login(self, email):
+        return {"Authorization": f"Bearer {self.register(email)['token']}"}
+
+    def chat(self, message, conversation_id=None, h=None):
+        body = {"message": message, **({"conversation_id": conversation_id} if conversation_id else {})}
+        return self.client.post("/chat", headers=h or self.h, json=body)
+
+    def sent_texts(self):
+        return [m["content"] for m in self.create.call_args.kwargs["messages"]]
+
+    def listed(self, h=None):
+        return self.client.get("/conversations", headers=h or self.h).json()["conversations"]
+
+    def test_new_chat_gets_a_title_and_follow_ups_keep_context(self):
+        first = self.chat("How do I start a SIP?").json()
+        self.assertEqual((first["created"], first["title"]), (True, "About How do I sta"))
+        cid = first["conversation_id"]
+        second = self.chat("And how much a month?", cid).json()
+        self.assertEqual((second["conversation_id"], second["created"], second["title"]), (cid, False, first["title"]))
+        self.assertIn("How do I start a SIP?", self.sent_texts())
+        self.assertIn("Answer.", self.sent_texts())
+        self.titles.assert_called_once_with("How do I start a SIP?")       # only the first message names a chat
+        got = self.client.get(f"/conversations/{cid}/messages", headers=self.h).json()
+        self.assertEqual(got["conversation"]["title"], first["title"])
+        self.assertEqual([(m["role"], m["content"]) for m in got["messages"]],
+                         [("user", "How do I start a SIP?"), ("assistant", "Answer."),
+                          ("user", "And how much a month?"), ("assistant", "Answer.")])
+        self.assertTrue(all(m["created_at"].endswith("Z") for m in got["messages"]))
+
+    def test_two_conversations_do_not_mix_context(self):
+        a = self.chat("Tell me about TCS").json()["conversation_id"]
+        b = self.chat("Old or new tax regime?").json()["conversation_id"]
+        self.assertNotEqual(a, b)
+        self.chat("What about its P/E?", a)
+        self.assertIn("Tell me about TCS", self.sent_texts())
+        self.assertNotIn("Old or new tax regime?", self.sent_texts())
+        self.chat("Which saves more?", b)
+        self.assertIn("Old or new tax regime?", self.sent_texts())
+        self.assertNotIn("Tell me about TCS", self.sent_texts())
+        self.assertNotIn("What about its P/E?", self.sent_texts())
+        self.assertEqual([c["id"] for c in self.listed()], [b, a])        # most recent activity first
+
+    def test_create_rename_and_delete(self):
+        blank = self.client.post("/conversations", headers=self.h)
+        self.assertEqual(blank.status_code, 200, blank.text)
+        c = blank.json()["conversation"]
+        self.assertEqual(c["title"], "New chat")
+        named = self.client.post("/conversations", headers=self.h, json={"title": "  Tax   plan "}).json()["conversation"]
+        self.assertEqual(named["title"], "Tax plan")
+        r = self.client.patch(f"/conversations/{c['id']}", headers=self.h, json={"title": "  My   SIP questions "})
+        self.assertEqual((r.status_code, r.json()["conversation"]["title"]), (200, "My SIP questions"))
+        self.assertIn("My SIP questions", [x["title"] for x in self.listed()])
+        self.assertEqual(self.client.delete(f"/conversations/{c['id']}", headers=self.h).status_code, 200)
+        gone = self.client.get(f"/conversations/{c['id']}/messages", headers=self.h)
+        self.assertEqual((gone.status_code, gone.json()["detail"]), (404, main.CHAT_NOT_FOUND))
+        self.assertEqual(self.client.delete(f"/conversations/{c['id']}", headers=self.h).status_code, 404)
+        self.assertEqual([x["id"] for x in self.listed()], [named["id"]])
+
+    def test_deleting_a_chat_deletes_its_messages(self):
+        cid = self.chat("Something private").json()["conversation_id"]
+        self.client.delete(f"/conversations/{cid}", headers=self.h)
+        conn = main.get_db()
+        try:
+            left = conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (cid,)).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(left, 0)
+
+    def test_bad_input_is_rejected(self):
+        cid = self.client.post("/conversations", headers=self.h).json()["conversation"]["id"]
+        for body in ({"title": ""}, {"title": "   "}, {"title": "x" * 81}, {}):
+            self.assertEqual(self.client.patch(f"/conversations/{cid}", headers=self.h, json=body).status_code, 422, body)
+        self.assertEqual(self.client.post("/conversations", headers=self.h, json={"title": "x" * 81}).status_code, 422)
+        self.assertEqual(self.client.get("/conversations/abc/messages", headers=self.h).status_code, 422)
+        for bad in (0, -3, "abc"):
+            self.assertEqual(self.client.post("/chat", headers=self.h, json={"message": "hi", "conversation_id": bad}).status_code, 422, bad)
+        missing = self.chat("hi", 999999)
+        self.assertEqual((missing.status_code, missing.json()["detail"]), (404, main.CHAT_NOT_FOUND))
+        self.create.assert_not_called()
+        self.titles.assert_not_called()
+
+    def test_someone_elses_conversation_is_invisible(self):
+        mine = self.chat("My private question").json()["conversation_id"]
+        self.create.reset_mock()
+        o = self.other
+        self.assertEqual(self.client.get(f"/conversations/{mine}/messages", headers=o).status_code, 404)
+        self.assertEqual(self.client.patch(f"/conversations/{mine}", headers=o, json={"title": "hacked"}).status_code, 404)
+        self.assertEqual(self.client.delete(f"/conversations/{mine}", headers=o).status_code, 404)
+        self.assertEqual(self.chat("Show me their chat", mine, h=o).status_code, 404)
+        self.create.assert_not_called()                                   # nothing of theirs reached the AI
+        self.assertEqual(self.listed(o), [])
+        self.assertEqual(self.client.get("/chat/history", headers=o).json()["messages"], [])
+        self.assertEqual(self.client.delete("/chat/history", headers=o).status_code, 200)
+        got = self.client.get(f"/conversations/{mine}/messages", headers=self.h).json()
+        self.assertEqual(got["conversation"]["title"], "About My private q")
+        self.assertEqual([m["content"] for m in got["messages"]], ["My private question", "Answer."])
+
+    def test_every_endpoint_needs_login(self):
+        for method, url, body in (("get", "/conversations", None), ("post", "/conversations", {"title": "x"}),
+                                  ("get", "/conversations/1/messages", None), ("patch", "/conversations/1", {"title": "x"}),
+                                  ("delete", "/conversations/1", None), ("get", "/chat/history", None),
+                                  ("delete", "/chat/history", None)):
+            kwargs = {"json": body} if body else {}
+            self.assertEqual(getattr(self.client, method)(url, **kwargs).status_code, 401, url)
+            self.assertEqual(getattr(self.client, method)(url, headers={"Authorization": "Bearer junk"}, **kwargs).status_code, 401, url)
+
+    def test_failed_reply_starts_no_conversation(self):
+        self.create.side_effect = RuntimeError("groq down")
+        self.assertEqual(self.chat("hi").status_code, 500)
+        self.create.side_effect = None
+        self.create.return_value = ai_reply(None)
+        self.assertEqual(self.chat("hi").status_code, 503)
+        self.assertEqual(self.listed(), [])
+
+    def test_old_clients_history_endpoints_use_the_latest_chat(self):
+        a = self.chat("First chat").json()["conversation_id"]
+        b = self.chat("Second chat").json()["conversation_id"]
+        history = self.client.get("/chat/history", headers=self.h).json()["messages"]
+        self.assertEqual(history, [{"role": "user", "content": "Second chat"}, {"role": "assistant", "content": "Answer."}])
+        self.assertEqual(self.client.get("/auth/me", headers=self.h).json()["profile"]["conversation"], history)
+        self.assertEqual(self.client.delete("/chat/history", headers=self.h).status_code, 200)
+        self.assertEqual([c["id"] for c in self.listed()], [a])           # only the latest one went
+        self.assertNotEqual(b, a)
+        self.assertEqual(self.client.get("/chat/history", headers=self.h).json()["messages"][0]["content"], "First chat")
+
+    def old_chat_of(self, user_id):
+        conn = main.get_db()
+        try:
+            return conn.execute("SELECT conversation FROM user_profiles WHERE user_id = ?", (user_id,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    def write_old_chat(self, user_id, value):
+        conn = main.get_db()
+        try:
+            conn.execute("UPDATE user_profiles SET conversation = ? WHERE user_id = ?", (value, user_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_old_chat_moves_into_earlier_chat_once(self):
+        import json
+        reg = self.register(f"m{id(self)}@example.com")
+        uid, h = reg["user"]["id"], {"Authorization": f"Bearer {reg['token']}"}
+        old = [{"role": "user", "content": "Pehla sawaal"}, {"role": "assistant", "content": "Pehla jawab"},
+               {"role": "system", "content": "not a chat message"}, "junk",
+               {"role": "user", "content": "Doosra sawaal"}, {"role": "assistant", "content": "Theek hai"}]
+        self.write_old_chat(uid, json.dumps(old))
+        broken = self.register(f"b{id(self)}@example.com")
+        self.write_old_chat(broken["user"]["id"], "not json")
+
+        self.assertGreaterEqual(main.conversations.migrate_profile_history(), 1)
+        convs = self.listed(h)
+        self.assertEqual([c["title"] for c in convs], ["Earlier chat"])
+        self.assertTrue(convs[0]["updated_at"].endswith("Z"))
+        kept = [("user", "Pehla sawaal"), ("assistant", "Pehla jawab"), ("user", "Doosra sawaal"), ("assistant", "Theek hai")]
+        got = self.client.get(f"/conversations/{convs[0]['id']}/messages", headers=h).json()["messages"]
+        self.assertEqual([(m["role"], m["content"]) for m in got], kept)
+        self.assertEqual(self.old_chat_of(uid), "[]")
+        as_before = [{"role": r, "content": c} for r, c in kept]          # what old clients read
+        self.assertEqual(self.client.get("/auth/me", headers=h).json()["profile"]["conversation"], as_before)
+        self.assertEqual(self.client.get("/chat/history", headers=h).json()["messages"], as_before)
+
+        main.conversations.migrate_profile_history()                      # every start runs it: no copies
+        self.assertEqual(len(self.listed(h)), 1)
+        self.assertEqual(self.old_chat_of(broken["user"]["id"]), "not json")   # left alone, not lost
+        self.assertEqual(self.listed({"Authorization": f"Bearer {broken['token']}"}), [])
+
+        self.chat("Aur?", convs[0]["id"], h=h)                           # the moved chat carries on
+        self.assertIn("Pehla sawaal", self.sent_texts())
+
+    def test_titles_are_short_and_fall_back_to_the_first_words(self):
+        c = main.conversations
+        self.assertEqual(c.clean_title('"Starting a SIP."'), "Starting a SIP")
+        self.assertEqual(c.clean_title("**Title: Tax regime choice**\nmore text"), "Tax regime choice")
+        self.assertEqual(c.clean_title("SIP कैसे शुरू करें।"), "SIP कैसे शुरू करें")
+        long = c.clean_title("word " * 30)
+        self.assertTrue(long.endswith("…") and len(long) <= 61, long)
+        self.assertEqual(c.fallback_title("  How   do I start a SIP with 5000 rupees  "), "How do I start a SIP…")
+        self.assertEqual(c.fallback_title("hi"), "hi")
+        with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply('"Starting a SIP."')) as create:
+            self.assertEqual(c.ai_title("How do I start a SIP?"), "Starting a SIP")
+        self.assertIn("How do I start a SIP?", create.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(create.call_args.kwargs["timeout"], 8)
+        for effect in ({"side_effect": RuntimeError("down")}, {"return_value": ai_reply("")}):
+            with mock.patch.object(main.client.chat.completions, "create", **effect):
+                self.assertEqual(c.ai_title("Mujhe tax bachana hai is saal"), "Mujhe tax bachana hai is saal")
 
 
 class NoAiKeyTest(ApiTestCase):

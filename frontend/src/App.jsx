@@ -5,7 +5,8 @@ import { Toaster, toast } from "sonner"
 import { Moon, Sun } from "lucide-react"
 import { AppShell } from "./components/layout/AppShell"
 import { CommandPalette } from "./components/layout/CommandPalette"
-import { WELCOME_MESSAGE, chatErrorText, historyToMessages } from "./features/chat/chatUtils"
+import { buildStockContext } from "./features/chat/chatUtils"
+import { useChat } from "./features/chat/useChat"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
 import { API, getToken, getUser, logout, setUser, userId } from "./lib/api"
 import { EMPTY_LIST } from "./lib/format"
@@ -101,12 +102,12 @@ export default function App() {
   const pathRef = useRef(location.pathname)
   useEffect(() => { pathRef.current = location.pathname }, [location.pathname])
 
-  // Chat state
-  const [messages, setMessages] = useState([WELCOME_MESSAGE])
+  // Chats: the list, each chat's messages and sending (features/chat/useChat.js)
+  const chat = useChat(uid)
+  const { loadList: loadChats } = chat
   const [input, setInput] = useState("")
-  const [chatLoading, setChatLoading] = useState(false)
-  const chatEndRef = useRef(null)
   const chatInputRef = useRef(null)
+  useEffect(() => { if (uid !== undefined) loadChats() }, [uid, loadChats])
 
   // Stock state
   const [symbol, setSymbol] = useState("")
@@ -127,7 +128,7 @@ export default function App() {
   const [sipResult, setSipResult] = useState(null)
   const [sipLoading, setSipLoading] = useState(false)
 
-  // Load the account profile and saved chat whenever a user is signed in.
+  // Load the account profile whenever a user is signed in.
   useEffect(() => {
     if (uid === undefined) return
     let cancelled = false
@@ -135,7 +136,6 @@ export default function App() {
       if (cancelled) return
       const p = r.data.profile
       setProfile(p)
-      setMessages(historyToMessages(p.conversation))
       if (!p.salary && !isOnboardingSkipped(uid)) setShowSetup(true)
       // Move settings that older versions kept only in this browser onto the account.
       const local = readLegacyPrefs(uid)
@@ -194,11 +194,6 @@ export default function App() {
     axios.put(`${API}/watchlist`, { watchlist }).catch(() => {})
   }, [watchlist])
 
-  const clearChat = async () => {
-    await axios.delete(`${API}/chat/history`)
-    setMessages([WELCOME_MESSAGE])
-  }
-
   const addToWatchlist = (symbol, name) => {
     if (!profile) return
     if (watchlist.some(w => w.symbol === symbol)) { toast(`${symbol} is already on your watchlist`); return }
@@ -206,9 +201,6 @@ export default function App() {
     toast.success("Added to watchlist", { description: name ? `${name} (${symbol})` : symbol })
   }
   const isWatched = (symbol) => watchlist.some(w => w.symbol === symbol)
-
-  // Once a reply has been revealed word by word, show it plainly from then on.
-  const markRevealed = (i) => setMessages(p => p[i]?.fresh ? p.map((m, j) => j === i ? { ...m, fresh: false } : m) : p)
 
   // Autocomplete (skipped once when analyzeStock fills the box itself)
   const skipSuggestRef = useRef(false)
@@ -221,42 +213,6 @@ export default function App() {
     }, short ? 0 : 300)
     return () => clearTimeout(t)
   }, [symbol])
-
-  // ── UPGRADED sendMessage — CA + Broker AI ──
-  const sendMessage = async () => {
-    if (!input.trim()) return
-    const userMsg = input; setInput("")
-    setMessages(p => [...p, { role: "user", text: userMsg }])
-    setChatLoading(true)
-
-    // Build stock context string if a stock was analyzed
-    const stockContext = stockData ? `
-LAST ANALYZED STOCK (use this data to answer stock-related questions):
-Symbol: ${stockData.symbol}
-Company: ${stockData.name}
-Current Price: ${stockData.currency} ${stockData.current_price}
-Sector: ${stockData.sector}
-Change 1D: ${stockData.price_change_1d}%  | 1M: ${stockData.price_change_1m}%  | 1Y: ${stockData.price_change_1y}%
-RSI: ${stockData.rsi} (${stockData.rsi_signal})
-MACD: ${stockData.macd_signal}
-MA50: ${stockData.ma50} | MA200: ${stockData.ma200}
-Support: ${stockData.support} | Resistance: ${stockData.resistance}
-Trend: ${stockData.trend}
-P/E: ${stockData.pe_ratio} | EPS: ${stockData.eps}
-Market Cap: ${stockData.market_cap}
-AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"}
-` : ""
-
-    try {
-      const r = await axios.post(`${API}/chat`, {
-        message       : userMsg,
-        extra_context : stockContext,
-      })
-      setMessages(p => [...p, { role: "bot", text: r.data.reply, fresh: true }])   // fresh: shown word by word once
-    } catch (err) {
-      setMessages(p => [...p, { role: "bot", text: chatErrorText(err), error: true }])
-    } finally { setChatLoading(false) }
-  }
 
   const analyzeStock = async (sym, styleOverride) => {
     const s = sym || symbol; if (!s.trim()) return
@@ -342,7 +298,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       {/* First-login setup wizard */}
       {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} />}
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={(to) => navigate(to)}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={(to, options) => navigate(to, options)}
+        conversations={chat.list.items}
         theme={theme} onToggleTheme={toggleTheme} onSignOut={logout}
         currentStock={onStockPage && stockData ? { symbol: stockData.symbol, name: stockData.name } : null}
         isWatched={isWatched} onAddToWatchlist={addToWatchlist} />
@@ -351,8 +308,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       {/* ── PAGES ── */}
       <Suspense fallback={<PageSkeleton />}>
       <Routes>
-        <Route path="/" element={<HomePage profile={profile} messageCount={messages.length - 1} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
-        <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} onRevealed={markRevealed} />} />
+        <Route path="/" element={<HomePage profile={profile} chats={chat.list.items} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
+        <Route path="/chat/:conversationId?" element={<ChatPage chat={chat} input={input} setInput={setInput} chatInputRef={chatInputRef} lastStockData={stockData} extraContext={buildStockContext(stockData, stockReport)} riskProfile={riskProfile} />} />
         <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
         <Route path="/stocks/:symbol" element={
           <StockRoute analyzeStock={analyzeStock} stockData={stockData}>
@@ -364,7 +321,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/profile" element={(profile
-        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} watchlist={watchlist} />
+        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} chatCount={chat.list.items.length} watchlist={watchlist} />
         : <PageSkeleton />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

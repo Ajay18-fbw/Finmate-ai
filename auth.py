@@ -220,7 +220,6 @@ def load_user_profile(user_id: int) -> dict:
             "goals"        : [],
             "risk_profile" : "moderate",
             "trading_style": "swing",
-            "conversation" : [],
             "watchlist"    : [],
         }
     return {
@@ -230,30 +229,30 @@ def load_user_profile(user_id: int) -> dict:
         "goals"        : [normalize_goal(g, i) for i, g in enumerate(json.loads(row.get("goals") or "[]"))],
         "risk_profile" : row.get("risk_profile") or "moderate",
         "trading_style": row.get("trading_style") or "swing",
-        "conversation" : json.loads(row.get("conversation") or "[]"),
         "watchlist"    : json.loads(row.get("watchlist") or "[]"),
     }
+
+# Chats live in the conversations and messages tables (conversations.py). The old
+# user_profiles.conversation column is only read once, when its chat is moved there.
 
 def save_user_profile(user_id: int, profile: dict):
     conn = get_db()
     try:
-        goals  = json.dumps(profile.get("goals",        []))
-        conv   = json.dumps(profile.get("conversation", [])[-30:])
-        watchl = json.dumps(profile.get("watchlist",    []))
+        goals  = json.dumps(profile.get("goals",     []))
+        watchl = json.dumps(profile.get("watchlist", []))
 
         if USE_POSTGRES:
             c = conn.cursor()
             c.execute("""
                 INSERT INTO user_profiles
-                    (user_id, salary, expenses, goals, risk_profile, trading_style, conversation, watchlist, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    (user_id, salary, expenses, goals, risk_profile, trading_style, watchlist, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (user_id) DO UPDATE SET
                     salary        = EXCLUDED.salary,
                     expenses      = EXCLUDED.expenses,
                     goals         = EXCLUDED.goals,
                     risk_profile  = EXCLUDED.risk_profile,
                     trading_style = EXCLUDED.trading_style,
-                    conversation  = EXCLUDED.conversation,
                     watchlist     = EXCLUDED.watchlist,
                     updated_at    = NOW()
             """, (
@@ -263,22 +262,20 @@ def save_user_profile(user_id: int, profile: dict):
                 goals,
                 profile.get("risk_profile",  "moderate"),
                 profile.get("trading_style", "swing"),
-                conv,
                 watchl,
             ))
         else:
             c = conn.cursor()
             c.execute("""
                 INSERT INTO user_profiles
-                    (user_id, salary, expenses, goals, risk_profile, trading_style, conversation, watchlist, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                    (user_id, salary, expenses, goals, risk_profile, trading_style, watchlist, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT(user_id) DO UPDATE SET
                     salary        = excluded.salary,
                     expenses      = excluded.expenses,
                     goals         = excluded.goals,
                     risk_profile  = excluded.risk_profile,
                     trading_style = excluded.trading_style,
-                    conversation  = excluded.conversation,
                     watchlist     = excluded.watchlist,
                     updated_at    = excluded.updated_at
             """, (
@@ -288,7 +285,6 @@ def save_user_profile(user_id: int, profile: dict):
                 goals,
                 profile.get("risk_profile",  "moderate"),
                 profile.get("trading_style", "swing"),
-                conv,
                 watchl,
             ))
         conn.commit()

@@ -1,17 +1,14 @@
-import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import axios from "axios"
 import { WatchlistSection } from "../components/WatchlistSection"
 import { Counter } from "../components/ui/Counter"
 import { Coin3D } from "../components/hero/Coin3D"
-import { Heatmap } from "../components/charts/Heatmap"
 import { Ring } from "../components/charts/Ring"
 import { useReveal } from "../hooks/useReveal"
 import { useTilt } from "../hooks/useTilt"
 import { useWatchlistPrices } from "../hooks/useWatchlistPrices"
-import { API } from "../lib/api"
 import { TAX_YEAR_LABEL, inr } from "../lib/format"
 import { indianMarketStatus } from "../lib/market"
+import { MarketSummary } from "../features/market/MarketSummary"
 import styles from "./Home.module.css"
 
 const FEATURES = [
@@ -58,24 +55,6 @@ export function HomePage({ profile, messageCount = 0, watchlist, setWatchlist, s
   const navigate = useNavigate()
   const { prices, loading: pricesLoading } = useWatchlistPrices(watchlist)
   const market = indianMarketStatus()
-
-  // Market heatmap from the screener's data (cached on the server for 10 minutes).
-  const [heat, setHeat] = useState({ state: "loading", items: [] })
-  useEffect(() => {
-    let alive = true
-    axios.get(`${API}/screener`)
-      .then(r => {
-        if (!alive) return
-        const items = (r.data.results || [])
-          .filter(x => x.symbol.endsWith(".NS") && Number.isFinite(x.change_1d))
-          .sort((a, b) => Math.abs(b.change_1d) - Math.abs(a.change_1d))
-          .slice(0, 15)   // the big tile + 14 fill the grid exactly at 6 and 3 columns
-          .map(x => ({ symbol: x.symbol, name: x.name, change: x.change_1d }))
-        setHeat({ state: items.length ? "ok" : "empty", items })
-      })
-      .catch(() => alive && setHeat({ state: "error", items: [] }))
-    return () => { alive = false }
-  }, [])
 
   const ask = (q) => { setInput(q); navigate("/chat"); setTimeout(() => chatInputRef.current?.focus(), 100) }
 
@@ -160,21 +139,7 @@ export function HomePage({ profile, messageCount = 0, watchlist, setWatchlist, s
       {/* 3. Market today */}
       <Reveal className="section">
         <div className="label">Market today</div>
-        <div className={styles.secHead}>
-          <h2 className="h2">Biggest moves on NSE</h2>
-          <span className={styles.meta}>Colour shows today's move · tap a stock to analyse it</span>
-        </div>
-        <div className="fm-card">
-          {heat.state === "loading" && (
-            <div className={styles.heatSk} aria-label="Loading market heatmap">
-              {Array.from({ length: 12 }, (_, i) => <span key={i} className={`sk ${i === 0 ? styles.skBig : ""}`} />)}
-            </div>
-          )}
-          {heat.state === "ok" && <Heatmap items={heat.items} onPick={(s) => navigate(`/stocks/${encodeURIComponent(s)}`)} />}
-          {(heat.state === "empty" || heat.state === "error") && (
-            <p className={styles.heatMsg}>Market data isn't available right now. Try again in a few minutes.</p>
-          )}
-        </div>
+        <MarketSummary onOpen={(s) => navigate(`/stocks/${encodeURIComponent(s)}`)} />
       </Reveal>
 
       {/* 4. Features */}

@@ -37,14 +37,17 @@ def require_client() -> Groq:
     return client
 
 
-def complete(messages: list, max_tokens: int, temperature: float) -> str:
-    """One chat completion with the configured model; returns the reply text."""
+def complete(messages: list, max_tokens: int, temperature: float, timeout: float | None = None) -> str:
+    """One chat completion with the configured model; returns the reply text.
+    timeout: seconds per request attempt, for callers that must not wait long."""
     messages = [{"role": "system", "content": FORMAT_RULE}, *messages]
     extra = {}
     if MODEL.startswith("openai/gpt-oss"):
         # A reasoning model: its thinking counts against max_tokens. Low effort keeps
         # replies fast and leaves the budget for the answer.
         extra["reasoning_effort"] = "low"
+    if timeout:
+        extra["timeout"] = timeout
     response = require_client().chat.completions.create(
         model=MODEL, messages=messages, max_tokens=max_tokens, temperature=temperature, **extra
     )

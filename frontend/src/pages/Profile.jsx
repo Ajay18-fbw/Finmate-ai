@@ -1,6 +1,7 @@
 import { useState } from "react"
 import axios from "axios"
 import { toast } from "sonner"
+import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import { Btn, ThinkDots } from "../components/ui/primitives"
 import { API } from "../lib/api"
 import { EMPTY_LIST, inr } from "../lib/format"
@@ -31,21 +32,22 @@ function GoalsSection({ goals, onGoalsChange, T }) {
     if (!body.name || body.target_amount <= 0) { setError("Give the goal a name and an amount."); return }
     call(() => editId === "new" ? axios.post(`${API}/goals`, body) : axios.put(`${API}/goals/${encodeURIComponent(editId)}`, body))
   }
-  // Delete at once, with Undo in a toast for a few seconds (adds the same goal back).
-  const remove = async (g) => {
-    if (!await call(() => axios.delete(`${API}/goals/${encodeURIComponent(g.id)}`))) return
-    toast.success(`Deleted “${g.name}”`, {
-      duration: 6000,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          const body = { name: g.name, target_amount: g.target_amount, saved_amount: g.saved_amount || 0, target_year: g.target_year || null }
-          axios.post(`${API}/goals`, body)
-            .then(r => { onGoalsChange(r.data.goals); toast.success(`Restored “${g.name}”`) })
-            .catch(() => toast.error("Couldn't restore the goal. Please add it again."))
-        },
-      },
-    })
+  // Ask in a confirmation dialog first, then delete.
+  const [pendingDelete, setPendingDelete] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const remove = (g) => setPendingDelete(g)
+  const doRemove = async () => {
+    const g = pendingDelete
+    setDeleting(true)
+    try {
+      const r = await axios.delete(`${API}/goals/${encodeURIComponent(g.id)}`)
+      onGoalsChange(r.data.goals)
+      toast.success(`Deleted “${g.name}”`)
+    } catch {
+      toast.error(`Couldn't delete “${g.name}”. Please try again.`)
+    } finally {
+      setDeleting(false); setPendingDelete(null)
+    }
   }
   const input = (key, placeholder, type = "text") => (
     <input type={type} min={type === "number" ? "0" : undefined} value={form[key]} placeholder={placeholder}
@@ -115,6 +117,11 @@ function GoalsSection({ goals, onGoalsChange, T }) {
         </div>
       )}
       {error && editId === null && <div style={{ fontSize: 12, color: T.red, marginTop: 10 }}>{error}</div>}
+
+      <ConfirmDialog open={Boolean(pendingDelete)} title="Delete this goal?" confirmLabel="Delete goal" danger
+        busy={deleting} onConfirm={doRemove} onCancel={() => setPendingDelete(null)}>
+        “{pendingDelete?.name}” and its saved progress will be removed. This can't be undone.
+      </ConfirmDialog>
     </div>
   )
 }

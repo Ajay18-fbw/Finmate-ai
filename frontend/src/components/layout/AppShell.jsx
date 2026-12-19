@@ -107,12 +107,24 @@ function ToolsSheet({ onClose, theme, onToggleTheme, onSignOut }) {
   )
 }
 
+// "Updated 2 min ago", from the last ticker refresh; re-renders every 30 s.
+function Updated({ at }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(iv)
+  }, [])
+  if (!at) return null
+  const mins = Math.max(0, Math.floor((Math.max(now, at) - at) / 60000))
+  return <span>Prices updated {mins < 1 ? "just now" : `${mins} min ago`}</span>
+}
+
 // ─── App shell ────────────────────────────────────────────────────
 // Desktop: an icon rail on the left that opens on hover/focus, a top bar and the ticker.
 // Mobile: the top bar, ticker and a bottom tab bar; less-used pages sit under "Tools".
 export function AppShell({ user, theme, onToggleTheme, onOpenPalette, onSignOut, children }) {
   const { pathname } = useLocation()
-  const { stocks, market, flash } = useTicker()
+  const { stocks, market, flash, updatedAt } = useTicker()
   const [toolsOpen, setToolsOpen] = useState(false)
   const closeTools = useCallback(() => setToolsOpen(false), [])
   const onToolPage = TOOLS.some(t => pathname === t.to || pathname.startsWith(t.to + "/"))
@@ -154,6 +166,7 @@ export function AppShell({ user, theme, onToggleTheme, onOpenPalette, onSignOut,
 
         <footer className={styles.footer}>
           <span>FinMate AI · Built by Ajay Singh | SAU · Data via Yahoo Finance</span>
+          <Updated at={updatedAt} />
           <span>For education only — not SEBI-registered investment advice.</span>
         </footer>
       </div>

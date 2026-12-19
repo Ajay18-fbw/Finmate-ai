@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
+import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import { Btn, ThinkDots } from "../components/ui/primitives"
 
 // ─── CHAT PAGE — CA + BROKER LEVEL ───────────────────────────────
@@ -8,23 +9,14 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
   const [clearing, setClearing] = useState(false)
   const hasHistory = messages.length > 1
 
-  // Ask in a toast (not a blocking browser dialog); clearing can't be undone.
-  const clearChat = () => {
-    toast("Clear this conversation?", {
-      id: "clear-chat",
-      description: "FinMate will also forget it. This can't be undone.",
-      duration: 10000,
-      action: {
-        label: "Clear",
-        onClick: async () => {
-          setClearing(true)
-          try { await onClearChat(); toast.success("Chat cleared") }
-          catch { toast.error("Couldn't clear the chat. Please try again.") }
-          finally { setClearing(false) }
-        },
-      },
-      cancel: { label: "Keep", onClick: () => {} },
-    })
+  // Ask in a confirmation dialog first; clearing can't be undone.
+  const [confirmClear, setConfirmClear] = useState(false)
+  const clearChat = () => setConfirmClear(true)
+  const doClear = async () => {
+    setClearing(true)
+    try { await onClearChat(); setConfirmClear(false); toast.success("Chat cleared") }
+    catch { toast.error("Couldn't clear the chat. Please try again.") }
+    finally { setClearing(false) }
   }
 
   // Context chips based on last analyzed stock
@@ -140,6 +132,11 @@ export function ChatPage({ messages, input, setInput, loading, sendMessage, onCl
         </div>
         <div style={{ fontSize: 10, color: T.textTer, marginTop: 6 }}>Enter to send · Shift+Enter for new line</div>
       </div>
+
+      <ConfirmDialog open={confirmClear} title="Clear this conversation?" confirmLabel="Clear chat" cancelLabel="Keep it" danger
+        busy={clearing} onConfirm={doClear} onCancel={() => setConfirmClear(false)}>
+        Every message in this chat will be deleted, and FinMate will forget it. This can't be undone.
+      </ConfirmDialog>
     </div>
   )
 }

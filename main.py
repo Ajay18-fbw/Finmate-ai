@@ -567,8 +567,7 @@ def get_ticker():
                 except Exception:
                     pass
             result.append(entry)
-        # Whether NSE/BSE is trading now, for the market-status pill in the top bar.
-        return {"success": True, "data": result, "market": get_market_status("stock", "^NSEI")}
+        return {"success": True, "data": result}
     except Exception:
         raise server_error("Market ticker is unavailable.")
 

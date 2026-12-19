@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import axios from "axios"
 import { API } from "../../lib/api"
+import { indianMarketStatus } from "../../lib/market"
 
 // Prices for the ticker strip and the NSE open/closed pill, refreshed every minute.
 // `flash` marks rows whose price moved since the last refresh ("up" / "down"), briefly.
 export function useTicker(refreshMs = 60000) {
   const [stocks, setStocks] = useState([])
-  const [market, setMarket] = useState(null)
+  const [market, setMarket] = useState(() => indianMarketStatus())
+  const [updatedAt, setUpdatedAt] = useState(null)
   const [flash, setFlash] = useState({})
   const last = useRef({})
 
@@ -25,7 +27,8 @@ export function useTicker(refreshMs = 60000) {
           if (s.price) last.current[s.name] = s.price
         }
         setStocks(rows)
-        setMarket(r.data.market || null)
+        setMarket(indianMarketStatus())
+        setUpdatedAt(Date.now())
         if (Object.keys(moved).length) {
           setFlash(moved)
           clearTimeout(clearFlash)
@@ -38,5 +41,5 @@ export function useTicker(refreshMs = 60000) {
     return () => { alive = false; clearInterval(iv); clearTimeout(clearFlash) }
   }, [refreshMs])
 
-  return { stocks, market, flash }
+  return { stocks, market, flash, updatedAt }
 }

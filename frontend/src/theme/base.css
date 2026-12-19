@@ -66,6 +66,14 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .fm-backdrop i:nth-child(2) { width: 460px; height: 460px; background: var(--a2); top: 140px; right: -160px; animation-delay: -7s; }
 .fm-backdrop i:nth-child(3) { width: 380px; height: 380px; background: var(--a3); bottom: -200px; left: 35%; opacity: calc(var(--blob-opacity) * 0.55); animation-delay: -14s; }
 @keyframes drift { to { transform: translate(70px, 50px) scale(1.12); } }
+/* Faint grid that fades out from the top, as in the demo */
+.fm-backdrop::after {
+  content: ""; position: absolute; inset: 0;
+  background-image: linear-gradient(var(--glass-b) 1px, transparent 1px), linear-gradient(90deg, var(--glass-b) 1px, transparent 1px);
+  background-size: 48px 48px; opacity: 0.5;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+          mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+}
 @media (max-width: 768px) {
   .fm-backdrop i { animation: none; filter: blur(70px); }
 }
@@ -137,3 +145,38 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
     scroll-behavior: auto !important;
   }
 }
+
+/* ─── Demo building blocks, used by the page redesigns ───────────── */
+.grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.label {
+  display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--a3-text);
+}
+.label::before { content: ""; width: 18px; height: 2px; background: var(--grad); border-radius: 2px; }
+.btn-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 18px; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  background: var(--glass); color: var(--text); border: 1px solid var(--glass-b);
+  transition: transform var(--t-fast) var(--ease), border-color var(--t-fast);
+}
+.btn-ghost:hover { border-color: var(--border-em); }
+.btn-ghost:active, .fm-btn:active, .icon-btn:active { transform: scale(0.97); }
+.icon-btn {
+  width: 38px; height: 38px; border-radius: 10px; display: inline-grid; place-items: center; cursor: pointer;
+  border: 1px solid var(--glass-b); background: var(--glass); color: var(--text);
+}
+.seg { display: flex; gap: 4px; background: var(--glass); border: 1px solid var(--glass-b); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: none; color: var(--sub); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.seg button.on, .seg button[aria-pressed="true"] { background: var(--grad-btn); color: #fff; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.pill.up { color: var(--up); background: var(--up-bg); }
+.pill.down { color: var(--down); background: var(--down-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.glow-up { box-shadow: var(--shadow), 0 18px 40px -22px var(--up); }
+.glow-down { box-shadow: var(--shadow), 0 18px 40px -22px var(--down); }
+.reveal { opacity: 0; transform: translateY(28px); transition: opacity 0.8s ease, transform 0.8s cubic-bezier(.2, .8, .2, 1); }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } }

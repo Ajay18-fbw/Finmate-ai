@@ -25,6 +25,7 @@
   --a1: #3B82F6;
   --a2: #8B5CF6;
   --a3: #22D3EE;
+  --a3-text: #22D3EE;   /* cyan for small text (section labels) */
   --accent: #3B82F6;        /* links, active text */
   --accent-hover: #60A5FA;
 
@@ -43,6 +44,7 @@
 }
 
 [data-theme="light"] {
+  --a3-text: #0E7490;   /* the demo's cyan is too pale for text on white */
   color-scheme: light;
 
   --bg: #F4F6FB;

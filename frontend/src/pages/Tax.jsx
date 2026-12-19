@@ -1,71 +1,97 @@
-import { Btn, Card, DataRow, FInput, SLabel } from "../components/ui/primitives"
-import { TAX_YEAR_LABEL } from "../lib/format"
+import { useId } from "react"
+import { CheckCircle2 } from "lucide-react"
+import { Counter } from "../components/ui/Counter"
+import { EmptyState } from "../components/ui/EmptyState"
+import { TAX_YEAR_LABEL, inr } from "../lib/format"
+import styles from "./Tax.module.css"
 
 // ─── TAX PAGE ─────────────────────────────────────────────────────
-export function TaxPage({ taxForm, setTaxForm, taxResult, taxLoading, calculateTax, T }) {
-  const fields = [
-    { key: "annual_salary",   label: "Annual Salary",          placeholder: "e.g. 800000", help: "Gross salary per year, before deductions" },
-    { key: "investments_80c", label: "80C investments",        placeholder: "e.g. 150000", help: "PPF, ELSS, EPF, LIC — max ₹1,50,000 · old regime only" },
-    { key: "insurance_80d",   label: "Health insurance (80D)", placeholder: "e.g. 25000",  help: "Medical premium — max ₹25,000 · old regime only" },
-    { key: "hra",             label: "HRA exemption",          placeholder: "e.g. 120000", help: "Exempt HRA amount · old regime only" },
-  ]
+const FIELDS = [
+  { key: "annual_salary",   label: "Annual salary",          placeholder: "e.g. 800000", help: "Gross salary per year, before deductions" },
+  { key: "investments_80c", label: "80C investments",        placeholder: "e.g. 150000", help: "PPF, ELSS, EPF, LIC. Up to ₹1,50,000 · old regime only" },
+  { key: "insurance_80d",   label: "Health insurance (80D)", placeholder: "e.g. 25000",  help: "Medical premium. Up to ₹25,000 · old regime only" },
+  { key: "hra",             label: "HRA exemption",          placeholder: "e.g. 120000", help: "Exempt HRA amount · old regime only" },
+]
+
+export function TaxPage({ taxForm, setTaxForm, taxResult: r, taxLoading, calculateTax }) {
+  const id = useId()
+  const max = Math.max(r?.old_regime_tax || 0, r?.new_regime_tax || 0, 1)
+  const tie = r && r.old_regime_tax === r.new_regime_tax
+  const regimes = r ? [
+    { label: "Old regime", tax: r.old_regime_tax, monthly: r.monthly_old, best: !tie && r.better_regime === "Old Regime" },
+    { label: "New regime", tax: r.new_regime_tax, monthly: r.monthly_new, best: !tie && r.better_regime === "New Regime" },
+  ] : []
+
   return (
-    <div className="fade-in" style={{ maxWidth: 680, margin: "0 auto", padding: "20px 20px 80px" }}>
-      <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 20, fontWeight: 500, color: T.text, marginBottom: 4 }}>Tax Calculator</h2>
-        <p style={{ fontSize: 13, color: T.textSub }}>Old vs New regime ({TAX_YEAR_LABEL} rules, salaried, below 60) — find which saves you more money.</p>
-      </div>
-      <Card T={T} style={{ marginBottom: 16 }}>
-        <SLabel T={T}>Your Details</SLabel>
-        <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 16 }}>
-          {fields.map(f => (
-            <div key={f.key}>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>{f.label} (₹)</label>
-              <FInput T={T} type="number" value={taxForm[f.key]} onChange={e => setTaxForm(p => ({ ...p, [f.key]: e.target.value }))} placeholder={f.placeholder} />
-              <div style={{ fontSize: 11, color: T.textTer, marginTop: 4 }}>{f.help}</div>
+    <div className="page fade-in">
+      <div className="label">Tools</div>
+      <h1 className="h2">Tax optimiser</h1>
+      <p className="lead">Old vs new regime under {TAX_YEAR_LABEL} rules (salaried, below 60). See which one leaves more money with you.</p>
+
+      <div className={styles.layout}>
+        <form className={`fm-card ${styles.form}`} onSubmit={e => { e.preventDefault(); calculateTax() }}>
+          <h2 className={styles.title}>Your details</h2>
+          {FIELDS.map(f => (
+            <div className="fm-field" key={f.key}>
+              <label className="fm-label" htmlFor={`${id}-${f.key}`}>{f.label} (₹)</label>
+              <input id={`${id}-${f.key}`} className="fm-input num" type="number" min="0" inputMode="numeric" placeholder={f.placeholder}
+                value={taxForm[f.key]} onChange={e => setTaxForm(p => ({ ...p, [f.key]: e.target.value }))} aria-describedby={`${id}-${f.key}-help`} />
+              <small id={`${id}-${f.key}-help`} className={styles.help}>{f.help}</small>
             </div>
           ))}
-        </div>
-        <Btn onClick={calculateTax} loading={taxLoading} full T={T} style={{ padding: 12, borderRadius: 8 }}>Calculate Tax →</Btn>
-      </Card>
+          <button type="submit" className={`fm-btn ${styles.go}`} disabled={taxLoading}>{taxLoading ? "Calculating…" : "Compare regimes"}</button>
+        </form>
 
-      {taxResult && (
-        <div className="fade-up">
-          <div style={{ background: T.greenBg, border: `1px solid ${T.greenBd}`, borderRadius: 12, padding: "18px 20px", marginBottom: 14, textAlign: "center" }}>
-            <div style={{ fontSize: 11, color: T.green, fontWeight: 600, textTransform: "uppercase", letterSpacing: "1px", marginBottom: 6 }}>Best Option for You</div>
-            <div style={{ fontSize: 24, fontWeight: 600, color: T.text, marginBottom: 6 }}>{taxResult.better_regime} ✅</div>
-            {taxResult.you_save > 0
-              ? <div style={{ fontSize: 13, color: T.textSub }}>You save <strong style={{ color: T.green, fontSize: 16 }}>₹{taxResult.you_save?.toLocaleString("en-IN")}</strong> per year</div>
-              : <div style={{ fontSize: 13, color: T.textSub }}>Both regimes cost the same — the new regime needs no investment proofs.</div>}
-          </div>
-          <div className="two-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
-            {[{ label: "Old Regime", val: taxResult.old_regime_tax, monthly: taxResult.monthly_old, c: T.amber, better: taxResult.better_regime?.toLowerCase().includes("old") }, { label: "New Regime", val: taxResult.new_regime_tax, monthly: taxResult.monthly_new, c: T.green, better: taxResult.better_regime?.toLowerCase().includes("new") }].map((r, i) => (
-              <Card key={i} T={T} style={{ textAlign: "center", border: r.better ? `2px solid ${T.green}` : `1px solid ${T.border}` }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: r.c, textTransform: "uppercase", letterSpacing: "1px", marginBottom: 8 }}>{r.label}</div>
-                <div style={{ fontSize: 24, fontWeight: 600, color: T.text, fontFamily: T.mono }}>₹{r.val?.toLocaleString()}</div>
-                <div style={{ fontSize: 12, color: T.textSub, marginTop: 4 }}>₹{r.monthly?.toLocaleString()}/month</div>
-              </Card>
-            ))}
-          </div>
-          <Card T={T} style={{ marginBottom: 12 }}>
-            <SLabel T={T}>Breakdown</SLabel>
-            <DataRow T={T} label="Rules used" value={taxResult.financial_year_label} />
-            <DataRow T={T} label="Annual Salary" value={`₹${taxResult.annual_salary?.toLocaleString("en-IN")}`} />
-            <DataRow T={T} label="Old regime deductions (incl. ₹50,000 standard)" value={`₹${taxResult.deductions_used?.toLocaleString("en-IN")}`} />
-            <DataRow T={T} label="Taxable income — old regime" value={`₹${taxResult.taxable_income_old?.toLocaleString("en-IN")}`} />
-            <DataRow T={T} label="Taxable income — new regime (after ₹75,000 standard)" value={`₹${taxResult.taxable_income_new?.toLocaleString("en-IN")}`} />
-            <DataRow T={T} label="Effective Tax Rate" value={`${taxResult.effective_rate}%`} />
-          </Card>
-          <Card T={T}>
-            <SLabel T={T}>💡 Tax saving tips</SLabel>
-            {taxResult.suggestions?.map((s, i) => (
-              <div key={i} style={{ padding: "8px 0", borderBottom: i < taxResult.suggestions.length - 1 ? `1px solid ${T.border}` : "none", fontSize: 13, color: T.text, lineHeight: 1.6, display: "flex", gap: 8 }}>
-                <span style={{ color: T.accent, flexShrink: 0 }}>→</span> {s}
-              </div>
-            ))}
-          </Card>
+        <div className={styles.results} aria-live="polite">
+          {!r && !taxLoading && <EmptyState icon="🧾" title="Which regime saves you more?">Enter your salary and deductions, then compare.</EmptyState>}
+          {taxLoading && <div className={styles.skel} aria-hidden="true"><div className="sk" style={{ height: 140 }} /><div className="sk" style={{ height: 190 }} /><div className="sk" style={{ height: 220 }} /></div>}
+
+          {r && !taxLoading && (
+            <div className={`fade-up ${styles.stack}`}>
+              <section className={`fm-card glow-up ${styles.best}`}>
+                <span className={styles.kicker}>Best option for you</span>
+                <h2 className={styles.bestName}>{r.better_regime} <CheckCircle2 size={22} aria-hidden="true" /></h2>
+                {r.you_save > 0
+                  ? <p className={styles.save}>You save <Counter value={r.you_save} format={inr} className={styles.saveNum} /> a year</p>
+                  : <p className={styles.save}>Both regimes cost the same. The new regime needs no investment proofs.</p>}
+              </section>
+
+              <section className="fm-card" aria-labelledby={`${id}-cmp`}>
+                <h2 id={`${id}-cmp`} className={styles.title}>Old vs new regime</h2>
+                {regimes.map(g => (
+                  <div key={g.label} className={styles.barRow}>
+                    <div className={styles.barTop}>
+                      <span>{g.label} {g.best && <span className="pill up">✓ Lower tax</span>}</span>
+                      <Counter value={g.tax} format={inr} className={styles.barNum} />
+                    </div>
+                    <div className={styles.bar} aria-hidden="true"><i style={{ width: `${Math.max(1.5, (g.tax / max) * 100)}%`, background: g.best || tie ? "var(--up)" : "var(--warn)" }} /></div>
+                    <small className={styles.monthly}>{inr(g.monthly)} a month</small>
+                  </div>
+                ))}
+              </section>
+
+              <section className="fm-card" aria-labelledby={`${id}-bd`}>
+                <h2 id={`${id}-bd`} className={styles.title}>Breakdown</h2>
+                <dl className={styles.rows}>
+                  <div><dt>Rules used</dt><dd>{r.financial_year_label}</dd></div>
+                  <div><dt>Annual salary</dt><dd className="num">{inr(r.annual_salary)}</dd></div>
+                  <div><dt>Old regime deductions (incl. ₹50,000 standard)</dt><dd className="num">{inr(r.deductions_used)}</dd></div>
+                  <div><dt>Taxable income, old regime</dt><dd className="num">{inr(r.taxable_income_old)}</dd></div>
+                  <div><dt>Taxable income, new regime (after ₹75,000 standard)</dt><dd className="num">{inr(r.taxable_income_new)}</dd></div>
+                  <div><dt>Effective tax rate</dt><dd className="num">{r.effective_rate}%</dd></div>
+                </dl>
+              </section>
+
+              {r.suggestions?.length > 0 && (
+                <section className="fm-card" aria-labelledby={`${id}-tips`}>
+                  <h2 id={`${id}-tips`} className={styles.title}>Ways to save more</h2>
+                  <ul className={styles.tips}>{r.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                </section>
+              )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   )
 }

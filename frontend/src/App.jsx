@@ -26,14 +26,6 @@ import { useTheme } from "./theme/theme"
 
 // ─── ROUTES ───────────────────────────────────────────────────────
 // Each page has its own URL, so refresh, the back button and shared links keep you on it.
-const PAGE_PATHS = {
-  home: "/", chat: "/chat", stocks: "/stocks", screener: "/screener", news: "/news",
-  compare: "/compare", tax: "/tax", sip: "/sip", profile: "/profile",
-}
-const pageFromPath = (pathname) => {
-  const first = pathname.split("/")[1] || "home"
-  return PAGE_PATHS[first] ? first : "home"
-}
 
 // /stocks/:symbol — when the URL's symbol changes (link, refresh, back button), open that
 // analysis unless it is already the one shown.
@@ -97,7 +89,6 @@ export default function App() {
   // Nav: the page comes from the URL
   const navigate = useNavigate()
   const location = useLocation()
-  const setTab = (key) => { if (pageFromPath(location.pathname) !== key) navigate(PAGE_PATHS[key] || "/") }
   const pathRef = useRef(location.pathname)
   useEffect(() => { pathRef.current = location.pathname }, [location.pathname])
 
@@ -356,13 +347,13 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
           <StockRoute analyzeStock={analyzeStock} stockData={stockData}>
             <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />
           </StockRoute>} />
-        <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} T={T} />} />
-        <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} T={T} />} />
+        <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} />} />
+        <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} />} />
         <Route path="/news" element={<NewsPage />} />
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/profile" element={(profile
-        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} T={T} watchlist={watchlist} analyzeStock={analyzeStock} setTab={setTab} />
+        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} watchlist={watchlist} />
         : <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
             {[120, 80, 200, 160].map((h, i) => <Skeleton key={i} h={h} T={T} style={{ marginBottom: 12 }} />)}
           </div>)} />

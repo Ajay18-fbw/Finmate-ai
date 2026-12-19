@@ -1,99 +1,124 @@
-import { DonutChart } from "../components/charts/DonutChart"
-import { Btn, Card, SLabel } from "../components/ui/primitives"
+import { useId } from "react"
+import { Counter } from "../components/ui/Counter"
+import { EmptyState } from "../components/ui/EmptyState"
+import { inr } from "../lib/format"
+import styles from "./Sip.module.css"
 
-export function SipPage({ sipMode, setSipMode, sipForm, setSipForm, sipResult, sipLoading, calculateSip, T }) {
-  const calcFields = [
-    { key: "monthly_investment", label: "Monthly SIP", suffix: "₹", min: 500,   max: 100000, step: 500,  fmt: v => `₹${parseInt(v || 0).toLocaleString("en-IN")}` },
-    { key: "annual_return",      label: "Expected returns", suffix: "%", min: 1, max: 30,     step: 0.5, fmt: v => `${v}%` },
-    { key: "years",              label: "Time period", suffix: "yrs", min: 1, max: 40,     step: 1,   fmt: v => `${v} years` },
-  ]
-  const goalFields = [
-    { key: "target_amount", label: "Target amount", suffix: "₹", min: 10000, max: 10000000, step: 10000, fmt: v => `₹${parseInt(v || 0).toLocaleString("en-IN")}` },
-    { key: "goal_return",   label: "Expected returns", suffix: "%", min: 1, max: 30, step: 0.5, fmt: v => `${v}%` },
-    { key: "goal_years",    label: "Time period", suffix: "yrs", min: 1, max: 40, step: 1, fmt: v => `${v} years` },
-  ]
-  const fields = sipMode === "calculate" ? calcFields : goalFields
+// ─── SIP PAGE ─────────────────────────────────────────────────────
+const CALC_FIELDS = [
+  { key: "monthly_investment", label: "Monthly SIP",      min: 500,   max: 100000,   step: 500,   show: v => inr(v), edge: v => inr(v) },
+  { key: "annual_return",      label: "Expected return",  min: 1,     max: 30,       step: 0.5,   show: v => `${v}% a year`, edge: v => `${v}%` },
+  { key: "years",              label: "Time period",      min: 1,     max: 40,       step: 1,     show: v => `${v} years`, edge: v => `${v} yrs` },
+]
+const GOAL_FIELDS = [
+  { key: "target_amount",      label: "Target amount",    min: 10000, max: 10000000, step: 10000, show: v => inr(v), edge: v => inr(v) },
+  { key: "goal_return",        label: "Expected return",  min: 1,     max: 30,       step: 0.5,   show: v => `${v}% a year`, edge: v => `${v}%` },
+  { key: "goal_years",         label: "Time period",      min: 1,     max: 40,       step: 1,     show: v => `${v} years`, edge: v => `${v} yrs` },
+]
+
+// Invested vs returns donut.
+function Donut({ invested, returns }) {
+  const total = (invested || 0) + (returns || 0)
+  if (!total) return null
+  const C = 2 * Math.PI * 42, inv = C * (invested / total)
+  const pct = Math.round((returns / total) * 100)
+  return (
+    <div className={styles.donut} role="img" aria-label={`${pct}% of the final value is returns, ${100 - pct}% is money you put in`}>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--glass-b)" strokeWidth="12" />
+        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--up)" strokeWidth="12" strokeDasharray={`${C - inv} ${inv}`} strokeDashoffset={-inv} transform="rotate(-90 50 50)" className={styles.arc} />
+        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--a1)" strokeWidth="12" strokeDasharray={`${inv} ${C - inv}`} transform="rotate(-90 50 50)" className={styles.arc} />
+      </svg>
+      <div className={styles.donutText} aria-hidden="true"><b className="num">{pct}%</b><small>returns</small></div>
+    </div>
+  )
+}
+
+export function SipPage({ sipMode, setSipMode, sipForm, setSipForm, sipResult, sipLoading, calculateSip }) {
+  const id = useId()
+  const fields = sipMode === "calculate" ? CALC_FIELDS : GOAL_FIELDS
+  const r = sipResult?.mode === sipMode ? sipResult : null
+  const res = r?.result
 
   return (
-    <div className="fade-in" style={{ maxWidth: 680, margin: "0 auto", padding: "20px 20px 80px" }}>
-      <div style={{ marginBottom: 18 }}>
-        <h2 style={{ fontSize: 20, fontWeight: 500, color: T.text, marginBottom: 4 }}>SIP Calculator</h2>
-        <p style={{ fontSize: 13, color: T.textSub }}>Calculate returns or find the monthly SIP needed for your goal.</p>
+    <div className="page fade-in">
+      <div className="label">Tools</div>
+      <h1 className="h2">SIP planner</h1>
+      <p className="lead">See what a monthly SIP grows to, or how much you need to invest each month to reach a goal.</p>
+
+      <div className={`seg ${styles.mode}`} role="group" aria-label="What to calculate">
+        <button type="button" aria-pressed={sipMode === "calculate"} onClick={() => setSipMode("calculate")}>📊 Calculate returns</button>
+        <button type="button" aria-pressed={sipMode === "goal"} onClick={() => setSipMode("goal")}>🎯 Plan for a goal</button>
       </div>
 
-      <div style={{ display: "flex", background: T.bgSub, borderRadius: 10, padding: 3, marginBottom: 18, border: `1px solid ${T.border}` }}>
-        {[["calculate", "📊 Calculate Returns"], ["goal", "🎯 Goal Planning"]].map(([m, label]) => (
-          <button key={m} onClick={() => setSipMode(m)}
-            style={{ flex: 1, padding: "9px 16px", borderRadius: 8, fontSize: 13, fontWeight: 500, background: sipMode === m ? T.bg : "transparent", color: sipMode === m ? T.text : T.textSub, border: sipMode === m ? `1px solid ${T.border}` : "none", transition: "all 0.15s", boxShadow: sipMode === m ? T.shadow : "none" }}>
-            {label}
+      <div className={styles.layout}>
+        <form className={`fm-card ${styles.form}`} onSubmit={e => { e.preventDefault(); calculateSip() }}>
+          <h2 className={styles.title}>{sipMode === "calculate" ? "Your SIP" : "Your goal"}</h2>
+          {fields.map(f => {
+            const v = Number(sipForm[f.key] || f.min)
+            const p = `${((v - f.min) / (f.max - f.min)) * 100}%`
+            return (
+              <div key={f.key} className={styles.field}>
+                <div className={styles.fieldTop}>
+                  <label htmlFor={`${id}-${f.key}`}>{f.label}</label>
+                  <span className={`num ${styles.value}`}>{f.show(v)}</span>
+                </div>
+                <input id={`${id}-${f.key}`} type="range" className="fm-range" min={f.min} max={f.max} step={f.step} value={v} style={{ "--p": p }}
+                  aria-valuetext={f.show(v)} onChange={e => setSipForm(s => ({ ...s, [f.key]: e.target.value }))} />
+                <div className={styles.edges} aria-hidden="true"><span>{f.edge(f.min)}</span><span>{f.edge(f.max)}</span></div>
+              </div>
+            )
+          })}
+          <button type="submit" className={`fm-btn ${styles.go}`} disabled={sipLoading}>
+            {sipLoading ? "Calculating…" : sipMode === "calculate" ? "Calculate returns" : "Calculate monthly SIP"}
           </button>
-        ))}
-      </div>
+        </form>
 
-      <Card T={T} style={{ marginBottom: 16 }}>
-        <SLabel T={T}>{sipMode === "calculate" ? "SIP Details" : "Goal Details"}</SLabel>
-        <div style={{ display: "flex", flexDirection: "column", gap: 18, marginBottom: 18 }}>
-          {fields.map(f => (
-            <div key={f.key}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-                <label style={{ fontSize: 12, fontWeight: 500, color: T.textSub }}>{f.label}</label>
-                <span style={{ fontSize: 14, fontWeight: 600, color: T.text, fontFamily: T.mono }}>{f.fmt(sipForm[f.key])}</span>
-              </div>
-              <input type="range" min={f.min} max={f.max} step={f.step} value={sipForm[f.key] || f.min}
-                onChange={e => setSipForm(p => ({ ...p, [f.key]: e.target.value }))}
-                style={{ width: "100%", accentColor: T.accent, height: 4 }}
-              />
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 3 }}>
-                <span style={{ fontSize: 10, color: T.textTer }}>{f.suffix === "₹" ? `₹${f.min.toLocaleString()}` : `${f.min}${f.suffix}`}</span>
-                <span style={{ fontSize: 10, color: T.textTer }}>{f.suffix === "₹" ? `₹${f.max.toLocaleString()}` : `${f.max}${f.suffix}`}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-        <Btn onClick={calculateSip} loading={sipLoading} full T={T} style={{ padding: 12, borderRadius: 8 }}>
-          {sipMode === "calculate" ? "Calculate Returns →" : "Calculate Monthly SIP →"}
-        </Btn>
-      </Card>
+        <div className={styles.results} aria-live="polite">
+          {!r && !sipLoading && (
+            <EmptyState icon={sipMode === "calculate" ? "📈" : "🎯"} title={sipMode === "calculate" ? "See your money grow" : "Find your monthly SIP"}>
+              Move the sliders, then press {sipMode === "calculate" ? "Calculate returns" : "Calculate monthly SIP"}.
+            </EmptyState>
+          )}
+          {sipLoading && <div className={styles.skel} aria-hidden="true"><div className="sk" style={{ height: 220 }} /><div className="sk" style={{ height: 160 }} /></div>}
 
-      {sipResult?.mode === "calculate" && (
-        <div className="fade-up">
-          <Card T={T} style={{ marginBottom: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
-              <DonutChart invested={sipResult.result.total_invested} returns={sipResult.result.total_returns} T={T} />
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div className="three-col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-                  {[["Invested", `₹${sipResult.result.total_invested?.toLocaleString()}`, T.textSub], ["Future value", `₹${sipResult.result.future_value?.toLocaleString()}`, T.accent], ["Returns", `₹${sipResult.result.total_returns?.toLocaleString()}`, T.green], ["Wealth gained", `${sipResult.result.wealth_gained}%`, T.green], ["Period", `${sipResult.result.years} yrs`, T.text], ["Monthly end", `₹${sipResult.result.monthly_at_maturity?.toLocaleString()}`, T.accent]].map(([l, v, c], i) => (
-                    <div key={i} style={{ background: T.bgSub, borderRadius: 8, padding: "9px 10px" }}>
-                      <div style={{ fontSize: 10, color: T.textTer, marginBottom: 3 }}>{l}</div>
-                      <div style={{ fontSize: 12, fontWeight: 600, color: c, fontFamily: T.mono }}>{v}</div>
-                    </div>
-                  ))}
+          {r?.mode === "calculate" && res && !sipLoading && (
+            <div className={`fade-up ${styles.stack}`}>
+              <section className={`fm-card glow-up ${styles.hero}`}>
+                <Donut invested={res.total_invested} returns={res.total_returns} />
+                <div className={styles.heroText}>
+                  <span className={styles.kicker}>In {res.years} years you could have</span>
+                  <Counter value={res.future_value} format={inr} className={styles.big} />
+                  <div className={styles.legend}>
+                    <span><i style={{ background: "var(--a1)" }} /> Invested {inr(res.total_invested)}</span>
+                    <span><i style={{ background: "var(--up)" }} /> Returns {inr(res.total_returns)}</span>
+                  </div>
                 </div>
-              </div>
+              </section>
+              <dl className={styles.tiles}>
+                <div className="fm-card"><dt>Invested</dt><dd className="num">{inr(res.total_invested)}</dd></div>
+                <div className="fm-card"><dt>Returns</dt><dd className="num up">▲ {inr(res.total_returns)}</dd></div>
+                <div className="fm-card"><dt>Wealth gained</dt><dd className="num up">▲ {res.wealth_gained}%</dd></div>
+                <div className="fm-card"><dt>Average value per instalment</dt><dd className="num">{inr(res.monthly_at_maturity)}</dd></div>
+              </dl>
+              {r.suggestions?.length > 0 && (
+                <section className="fm-card" aria-labelledby={`${id}-sugg`}>
+                  <h2 id={`${id}-sugg`} className={styles.title}>How other options compare</h2>
+                  <ul className={styles.tips}>{r.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                </section>
+              )}
             </div>
-          </Card>
-          {sipResult.suggestions?.length > 0 && (
-            <Card T={T}>
-              <SLabel T={T}>💡 Fund Recommendations</SLabel>
-              {sipResult.suggestions.map((s, i) => (
-                <div key={i} style={{ padding: "8px 0", borderBottom: i < sipResult.suggestions.length - 1 ? `1px solid ${T.border}` : "none", fontSize: 13, color: T.text, lineHeight: 1.6, display: "flex", gap: 8 }}>
-                  <span style={{ color: T.accent, flexShrink: 0 }}>→</span> {s}
-                </div>
-              ))}
-            </Card>
+          )}
+
+          {r?.mode === "goal" && !sipLoading && (
+            <section className={`fm-card glow-up fade-up ${styles.goal}`}>
+              <span className={styles.kicker}>Monthly SIP needed to reach your goal</span>
+              <Counter value={r.monthly_required} format={inr} className={styles.big} />
+              <p className={styles.goalNote}>a month for {sipForm.goal_years} years at {sipForm.goal_return}% a year, to reach {inr(sipForm.target_amount)}</p>
+            </section>
           )}
         </div>
-      )}
-
-      {sipResult?.mode === "goal" && (
-        <div className="fade-up">
-          <Card T={T} style={{ textAlign: "center", padding: "32px 20px" }}>
-            <div style={{ fontSize: 12, color: T.textSub, marginBottom: 8 }}>Monthly SIP needed to reach your goal</div>
-            <div style={{ fontSize: 40, fontWeight: 600, color: T.accent, fontFamily: T.mono, marginBottom: 6 }}>₹{sipResult.monthly_required?.toLocaleString()}</div>
-            <div style={{ fontSize: 13, color: T.textSub }}>per month 🎯</div>
-          </Card>
-        </div>
-      )}
+      </div>
     </div>
   )
 }

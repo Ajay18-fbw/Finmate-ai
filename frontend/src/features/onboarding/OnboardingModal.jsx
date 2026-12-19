@@ -1,40 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react"
+import { ChoiceCard } from "../../components/ui/ChoiceCard"
+import { RISK_CHOICES, STYLE_CHOICES } from "../../lib/choices"
 import { Counter } from "../../components/ui/Counter"
-import { useTilt } from "../../hooks/useTilt"
 import { inr } from "../../lib/format"
 import styles from "./OnboardingModal.module.css"
 
 // ─── SETUP WIZARD (first login, or rerun from Profile) ───────────
 // Asks for the numbers the AI needs, so advice uses the user's real income,
 // expenses, risk appetite and goals instead of guesses.
-const RISK_CHOICES = [
-  { key: "conservative", icon: "🛡️", label: "Conservative", desc: "Capital protection first. FD, PPF, debt funds.", c: "var(--up)" },
-  { key: "moderate",     icon: "⚖️", label: "Moderate",     desc: "Balanced mix of equity and debt.", c: "var(--a1)" },
-  { key: "aggressive",   icon: "🚀", label: "Aggressive",   desc: "Maximum growth. Stocks, small-cap. High risk.", c: "var(--a2)" },
-]
-const STYLE_CHOICES = [
-  { key: "intraday",   icon: "⚡", label: "Intraday",   desc: "Same day", c: "var(--warn)" },
-  { key: "swing",      icon: "🔄", label: "Swing",      desc: "2–10 days", c: "var(--a1)" },
-  { key: "positional", icon: "📅", label: "Positional", desc: "Weeks to months", c: "var(--a2)" },
-  { key: "longterm",   icon: "🌱", label: "Long-term",  desc: "1+ year", c: "var(--up)" },
-]
 const TITLES = ["Your monthly money", "Your risk appetite", "How you invest in stocks", "Your first goal (optional)"]
-
-// A radio option drawn as a tilt card; a real radio input keeps arrow keys working.
-function ChoiceCard({ name, value, checked, onChange, icon, label, desc, c }) {
-  const ref = useTilt(8)
-  return (
-    <label ref={ref} className={`tilt ${styles.choice} ${checked ? styles.checked : ""}`} style={{ "--c": c }}>
-      <input type="radio" name={name} value={value} checked={checked} onChange={() => onChange(value)} className={styles.radio} />
-      <span className="shine" aria-hidden="true" />
-      <span className={styles.choiceIcon} aria-hidden="true">{icon}</span>
-      <span>
-        <span className={styles.choiceLabel}>{label}</span>
-        <span className={styles.choiceDesc}>{desc}</span>
-      </span>
-    </label>
-  )
-}
 
 function NumberField({ id, label, value, onChange, placeholder }) {
   return (

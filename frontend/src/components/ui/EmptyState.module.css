@@ -1,0 +1,9 @@
+.empty { text-align: center; padding: 34px 20px; }
+.ill {
+  width: 104px; height: 104px; margin: 0 auto 18px; border-radius: 28px; display: grid; place-items: center; font-size: 44px;
+  background: var(--glass); border: 1px dashed var(--border-em); animation: float 5s ease-in-out infinite;
+}
+.title { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+.text { font-size: 14px; color: var(--sub); line-height: 1.6; max-width: 380px; margin: 0 auto 18px; }
+@keyframes float { 50% { transform: translateY(-12px); } }
+@media (prefers-reduced-motion: reduce) { .ill { animation: none; } }

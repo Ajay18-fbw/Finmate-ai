@@ -1,0 +1,16 @@
+.heat { list-style: none; display: grid; grid-template-columns: repeat(6, 1fr); grid-auto-rows: 78px; gap: 6px; }
+.big { grid-column: span 2; grid-row: span 2; }
+.tile {
+  width: 100%; height: 100%; border: 1px solid var(--glass-b); border-radius: 12px; padding: 10px 12px; cursor: pointer;
+  display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; text-align: left;
+  font: inherit; color: var(--text); transition: transform 0.2s, filter 0.2s;
+}
+.tile:hover { transform: scale(1.04); filter: brightness(1.12); position: relative; z-index: 2; }
+.name { font-size: 12px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.chg { font-size: 14px; font-weight: 600; }
+.big .name { font-size: 15px; }
+.big .chg { font-size: 22px; }
+.up { color: var(--text); }
+.down { color: var(--text); }
+@media (max-width: 900px) { .heat { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 70px; } }
+@media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }

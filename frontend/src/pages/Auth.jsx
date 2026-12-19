@@ -1,10 +1,23 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import axios from "axios"
-import { ThinkDots } from "../components/ui/primitives"
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, LineChart } from "lucide-react"
+import { LogoLockup } from "../components/ui/Logo"
 import { API, setToken, setUser } from "../lib/api"
+import { indianMarketStatus } from "../lib/market"
+import styles from "./Auth.module.css"
 
-// ─── AUTH SCREEN ──────────────────────────────────────────────────
-export function AuthScreen({ onAuth, T }) {
+// Turns server errors into plain English.
+function authError(err) {
+  const raw = err.response?.data?.detail || ""
+  if (!err.response) return "Couldn't reach FinMate. Check your connection and try again."
+  if (typeof raw !== "string" || !raw || raw.includes("truncate") || raw.includes("bcrypt") || raw.includes("72")) return "Something went wrong. Please try again."
+  if (raw.includes("already registered")) return "This email is already registered. Please sign in."
+  if (raw.includes("Invalid email or password")) return "Incorrect email or password. Please try again."
+  return raw
+}
+
+// ─── Sign in / Create account ─────────────────────────────────────
+export function AuthScreen({ onAuth }) {
   const [mode, setMode]       = useState("login")   // "login" | "register"
   const [name, setName]       = useState("")
   const [email, setEmail]     = useState("")
@@ -13,12 +26,18 @@ export function AuthScreen({ onAuth, T }) {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState("")
   const [success, setSuccess] = useState("")
+  const [resetHint, setResetHint] = useState(false)
+  const id = useId()
+  const market = indianMarketStatus()
 
-  const submit = async () => {
+  const switchMode = (m) => { setMode(m); setError(""); setSuccess(""); setResetHint(false) }
+
+  const submit = async (e) => {
+    e.preventDefault()
     setError(""); setSuccess("")
-    if (!email.trim() || !password.trim()) { setError("Email and password are required"); return }
-    if (mode === "register" && !name.trim()) { setError("Name is required"); return }
-    if (password.length < 6) { setError("Password must be at least 6 characters"); return }
+    if (mode === "register" && !name.trim()) { setError("Please enter your name."); return }
+    if (!email.trim() || !password.trim()) { setError("Email and password are required."); return }
+    if (password.length < 6) { setError("Password must be at least 6 characters."); return }
 
     setLoading(true)
     try {
@@ -26,126 +45,99 @@ export function AuthScreen({ onAuth, T }) {
       const payload  = mode === "login"
         ? { email: email.trim(), password }
         : { name: name.trim(), email: email.trim(), password }
-
       const r = await axios.post(`${API}${endpoint}`, payload)
       setToken(r.data.token)
       setUser(r.data.user)
-      if (mode === "register") setSuccess("Account created! Welcome " + r.data.user.name)
+      if (mode === "register") setSuccess(`Account created. Welcome, ${r.data.user.name}!`)
       setTimeout(() => onAuth(r.data.user), 500)
     } catch (err) {
-      const raw = err.response?.data?.detail || ""
-      if (!raw || raw.includes("truncate") || raw.includes("bcrypt") || raw.includes("72")) {
-        setError("Something went wrong. Please try again.")
-      } else if (raw.includes("already registered")) {
-        setError("This email is already registered. Please sign in.")
-      } else if (raw.includes("Invalid email or password")) {
-        setError("Incorrect email or password. Please try again.")
-      } else {
-        setError(raw)
-      }
+      setError(authError(err))
     } finally { setLoading(false) }
   }
 
+  const isLogin = mode === "login"
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div className="scale-in" style={{ width: "100%", maxWidth: 420 }}>
-
-        {/* Logo */}
-        <div style={{ textAlign: "center", marginBottom: 32 }}>
-          <div style={{ fontSize: 40, marginBottom: 10 }}>💰</div>
-          <div style={{ fontSize: 22, fontWeight: 600, color: T.text, marginBottom: 4 }}>
-            FinMate<span style={{ color: T.accent }}>AI</span>
-          </div>
-          <div style={{ fontSize: 13, color: T.textSub }}>India's AI-powered CA + Broker — Personal Finance Advisor</div>
+    <div className={styles.page}>
+      <div className={`${styles.wrap} scale-in`}>
+        <div className={styles.brand}>
+          <LogoLockup size={46} />
+          <p className={styles.tagline}>Your personal <span className="grad-text">CA, broker</span> and money coach.</p>
         </div>
 
-        {/* Card */}
-        <div style={{ background: T.bg, border: `1px solid ${T.border}`, borderRadius: 16, padding: "28px 28px 24px", boxShadow: T.shadow }}>
-
-          {/* Mode toggle */}
-          <div style={{ display: "flex", background: T.bgSub, borderRadius: 10, padding: 3, marginBottom: 24, border: `1px solid ${T.border}` }}>
-            {[["login", "Sign In"], ["register", "Create Account"]].map(([m, label]) => (
-              <button key={m} onClick={() => { setMode(m); setError(""); setSuccess("") }}
-                style={{ flex: 1, padding: "9px", borderRadius: 8, fontSize: 13, fontWeight: 500, border: mode === m ? `1px solid ${T.border}` : "none", background: mode === m ? T.bg : "transparent", color: mode === m ? T.text : T.textSub, transition: "all 0.15s", boxShadow: mode === m ? T.shadow : "none" }}>
+        <div className={`fm-card ${styles.card}`}>
+          <div className={styles.tabs} role="tablist" aria-label="Sign in or create an account">
+            {[["login", "Sign in"], ["register", "Create account"]].map(([m, label]) => (
+              <button key={m} type="button" role="tab" aria-selected={mode === m} aria-controls={`${id}-form`}
+                className={mode === m ? `${styles.tab} ${styles.on}` : styles.tab} onClick={() => switchMode(m)}>
                 {label}
               </button>
             ))}
           </div>
 
-          {/* Fields */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {mode === "register" && (
-              <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>Full Name</label>
-                <AuthInput value={name} onChange={setName} placeholder="e.g. Ajay Singh" T={T} onEnter={submit} />
+          <form id={`${id}-form`} className={styles.form} onSubmit={submit} noValidate>
+            <h1 className="sr-only">{isLogin ? "Sign in to FinMate AI" : "Create your FinMate AI account"}</h1>
+            {!isLogin && (
+              <div className="fm-field">
+                <label className="fm-label" htmlFor={`${id}-name`}>Full name</label>
+                <input id={`${id}-name`} className="fm-input" value={name} onChange={e => setName(e.target.value)}
+                  placeholder="e.g. Ajay Singh" autoComplete="name" maxLength={80} />
               </div>
             )}
-            <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 500, color: T.textSub, marginBottom: 6 }}>Email Address</label>
-              <AuthInput value={email} onChange={setEmail} placeholder="you@example.com" type="email" T={T} onEnter={submit} />
+            <div className="fm-field">
+              <label className="fm-label" htmlFor={`${id}-email`}>Email address</label>
+              <input id={`${id}-email`} className="fm-input" type="email" value={email} onChange={e => setEmail(e.target.value)}
+                placeholder="you@example.com" autoComplete="email" inputMode="email" />
             </div>
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                <label style={{ fontSize: 12, fontWeight: 500, color: T.textSub }}>Password</label>
-                {mode === "login" && <span style={{ fontSize: 11, color: T.accent, cursor: "pointer" }}>Forgot password?</span>}
+            <div className="fm-field">
+              <div className={styles.labelRow}>
+                <label className="fm-label" htmlFor={`${id}-pass`}>Password</label>
+                {isLogin && (
+                  <button type="button" className={styles.link} onClick={() => setResetHint(h => !h)} aria-expanded={resetHint}>
+                    Forgot password?
+                  </button>
+                )}
               </div>
-              <div style={{ position: "relative" }}>
-                <AuthInput value={password} onChange={setPass} placeholder="Min 6 characters" type={showPass ? "text" : "password"} T={T} onEnter={submit} />
-                <button onClick={() => setShowP(!showPass)} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", fontSize: 16, color: T.textTer, background: "none", border: "none", cursor: "pointer" }}>
-                  {showPass ? "🙈" : "👁️"}
+              <div className={styles.passWrap}>
+                <input id={`${id}-pass`} className="fm-input" type={showPass ? "text" : "password"} value={password}
+                  onChange={e => setPass(e.target.value)} placeholder="At least 6 characters"
+                  autoComplete={isLogin ? "current-password" : "new-password"} />
+                <button type="button" className={styles.eye} onClick={() => setShowP(s => !s)}
+                  aria-label={showPass ? "Hide password" : "Show password"} aria-pressed={showPass}>
+                  {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              {resetHint && (
+                <p className={styles.hint}>
+                  Password reset by email isn't available yet. If you're signed in on another device, you can change your password on the Profile page.
+                </p>
+              )}
             </div>
-          </div>
 
-          {/* Error / Success */}
-          {error && (
-            <div className="fade-in" style={{ marginTop: 14, padding: "10px 14px", background: T.redBg, border: `1px solid ${T.redBd}`, borderRadius: 8, fontSize: 12, color: T.red }}>
-              ❌ {error}
+            <div aria-live="polite">
+              {error && <div className="fm-alert fade-in" role="alert"><AlertCircle size={17} aria-hidden="true" /> {error}</div>}
+              {success && <div className="fm-alert ok fade-in"><CheckCircle2 size={17} aria-hidden="true" /> {success}</div>}
             </div>
-          )}
-          {success && (
-            <div className="fade-in" style={{ marginTop: 14, padding: "10px 14px", background: T.greenBg, border: `1px solid ${T.greenBd}`, borderRadius: 8, fontSize: 12, color: T.green }}>
-              ✅ {success}
-            </div>
-          )}
 
-          {/* Submit */}
-          <button onClick={submit} disabled={loading}
-            style={{ width: "100%", marginTop: 20, padding: "12px", background: loading ? T.textTer : T.accent, color: "#fff", borderRadius: 10, fontSize: 14, fontWeight: 500, border: "none", cursor: loading ? "not-allowed" : "pointer", transition: "background 0.15s", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-            {loading
-              ? <><ThinkDots /> {mode === "login" ? "Signing in..." : "Creating account..."}</>
-              : mode === "login" ? "Sign In →" : "Create Account →"
-            }
-          </button>
+            <button type="submit" className={`fm-btn ${styles.submit}`} disabled={loading} aria-busy={loading || undefined}>
+              {loading
+                ? <><span className="dots" aria-hidden="true"><i /><i /><i /></span> {isLogin ? "Signing in…" : "Creating account…"}</>
+                : isLogin ? "Sign in →" : "Create account →"}
+            </button>
 
-          {/* Terms */}
-          {mode === "register" && (
-            <div style={{ fontSize: 11, color: T.textTer, textAlign: "center", marginTop: 12, lineHeight: 1.6 }}>
-              By creating an account, you acknowledge this app is a financial tool, not registered investment advice.
-            </div>
-          )}
+            {!isLogin && (
+              <p className={styles.terms}>
+                FinMate is an educational tool, not SEBI-registered investment advice.
+              </p>
+            )}
+          </form>
         </div>
 
-        <div style={{ textAlign: "center", marginTop: 20 }}>
-          <div style={{ fontSize: 12, color: T.textTer }}>
-            AI by Groq · Data via Yahoo Finance
-          </div>
+        <div className={styles.trust}>
+          <span><span className={market.is_open ? "live-dot" : "live-dot off"} aria-hidden="true" /> {market.is_open ? "NSE open now" : "NSE closed now"}</span>
+          <span><Lock size={14} aria-hidden="true" /> Passwords stored hashed</span>
+          <span><LineChart size={14} aria-hidden="true" /> AI by Groq · Data via Yahoo Finance</span>
         </div>
       </div>
     </div>
-  )
-}
-
-function AuthInput({ value, onChange, placeholder, type = "text", T, onEnter }) {
-  const [foc, setFoc] = useState(false)
-  return (
-    <input type={type} value={value}
-      onChange={e => onChange(e.target.value)}
-      onKeyDown={e => e.key === "Enter" && onEnter?.()}
-      onFocus={() => setFoc(true)} onBlur={() => setFoc(false)}
-      placeholder={placeholder}
-      style={{ width: "100%", padding: "11px 14px", fontSize: 13, border: `1px solid ${foc ? T.accent : T.borderEm}`, boxShadow: foc ? `0 0 0 3px color-mix(in srgb, ${T.accent} 13%, transparent)` : "none", borderRadius: 8, background: T.bg, color: T.text, outline: "none", transition: "border-color 0.15s, box-shadow 0.15s" }}
-    />
   )
 }

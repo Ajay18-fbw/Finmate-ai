@@ -1,0 +1,74 @@
+/* Hero */
+.hero { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center; padding: 36px 0 20px; }
+.pill {
+  display: inline-flex; gap: 8px; align-items: center; padding: 6px 14px 6px 6px; margin-bottom: 22px;
+  border-radius: 99px; background: var(--glass); border: 1px solid var(--glass-b); font-size: 13px; color: var(--sub);
+}
+.pill span { background: var(--grad-btn); color: var(--on-grad); border-radius: 99px; padding: 2px 10px; font-size: 11px; font-weight: 700; }
+.h1 { font-size: 58px; line-height: 1.05; letter-spacing: -0.035em; font-weight: 800; margin-bottom: 20px; }
+.heroText { font-size: 18px; color: var(--sub); line-height: 1.6; margin-bottom: 30px; max-width: 540px; }
+.cta { display: flex; gap: 12px; margin-bottom: 30px; flex-wrap: wrap; }
+.big { padding: 13px 22px; font-size: 15px; white-space: nowrap; }
+.trust { display: flex; gap: 10px 22px; flex-wrap: wrap; font-size: 13px; color: var(--sub); }
+.trust > span { display: inline-flex; gap: 7px; align-items: center; }
+
+/* Stats */
+.first { margin-top: 28px; }
+.stat { min-height: 156px; display: flex; flex-direction: column; }
+.statTitle { font-size: 13px; color: var(--sub); font-weight: 500; margin-bottom: 10px; }
+.statValue { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+.statFoot { font-size: 13px; margin-top: 6px; color: var(--sub); max-width: calc(100% - 64px); }
+.statVisual { position: absolute; right: 16px; bottom: 16px; }
+.na { color: var(--muted); }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 13px; color: var(--accent); text-align: left; }
+.link:hover { text-decoration: underline; }
+.split { width: 56px; height: 8px; border-radius: 99px; background: var(--down-bg); overflow: hidden; }
+.split i { display: block; height: 100%; background: var(--up); border-radius: 99px; }
+.bars { width: 64px; height: 40px; display: flex; align-items: flex-end; gap: 3px; }
+.bars i { flex: 1; border-radius: 3px 3px 1px 1px; opacity: 0.85; }
+.chatIc { font-size: 28px; opacity: 0.8; }
+
+/* Market */
+.secHead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.meta { font-size: 13px; color: var(--muted); }
+.heatSk { display: grid; grid-template-columns: repeat(6, 1fr); grid-auto-rows: 78px; gap: 6px; }
+.skBig { grid-column: span 2; grid-row: span 2; }
+.heatMsg { color: var(--sub); font-size: 14px; padding: 20px 4px; text-align: center; }
+
+/* Features */
+.feat {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 0;
+  font: inherit; color: var(--text); cursor: pointer; min-height: 190px;
+}
+.feat:hover { border-color: color-mix(in srgb, var(--c) 45%, transparent); }
+.featIc {
+  width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-size: 22px; margin-bottom: 16px;
+  background: color-mix(in srgb, var(--c) 18%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  transform: translateZ(30px);
+}
+.featTitle { font-size: 17px; font-weight: 700; margin-bottom: 6px; transform: translateZ(20px); }
+.featDesc { font-size: 14px; color: var(--sub); line-height: 1.55; }
+
+/* Ask + watchlist */
+.bottom { align-items: start; }
+.askTitle { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+.askText { font-size: 14px; color: var(--sub); margin-bottom: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; gap: 8px; padding-top: 12px; }
+  .h1 { font-size: 40px; }
+  .heroText { font-size: 16px; }
+  .heatSk { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 70px; }
+}
+@media (max-width: 520px) {
+  .h1 { font-size: 34px; }
+  .cta > button { flex: 1; padding: 13px 14px; }
+  .stat { min-height: 0; padding: 18px; }
+  .statValue { font-size: 24px; }
+  .statFoot { max-width: none; font-size: 12px; }
+  .link { font-size: 12px; }
+  .statVisual { top: 14px; right: 14px; bottom: auto; transform: scale(0.75); transform-origin: top right; }
+}

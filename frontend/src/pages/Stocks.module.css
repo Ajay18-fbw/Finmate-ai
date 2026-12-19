@@ -1,0 +1,101 @@
+.page { max-width: 1080px; }
+
+/* Search */
+.search { display: flex; align-items: center; margin-bottom: 16px; z-index: 5; }
+.searchIcon { position: absolute; left: 16px; color: var(--muted); pointer-events: none; }
+.searchInput { padding: 15px 128px 15px 46px; font-size: 15px; border-radius: 14px; background: var(--glass); backdrop-filter: blur(14px); }
+.searchBtn { position: absolute; right: 6px; padding: 9px 18px; font-size: 14px; border-radius: 10px; }
+
+/* Picks */
+.picks { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.seg { width: max-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg button { font-size: 13px; padding: 6px 12px; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips :global(.chip):disabled { opacity: 0.55; cursor: progress; }
+
+/* Report style */
+.styleCard { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--glass-b); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.styleHead { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin-right: auto; }
+.styleHead span { color: var(--sub); font-size: 12px; }
+.styleOpts { display: flex; flex-wrap: wrap; gap: 6px; }
+.styleOpt {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; cursor: pointer; font-size: 13px;
+  border: 1px solid var(--glass-b); background: var(--glass); color: var(--sub); transition: border-color 0.15s, background 0.15s;
+}
+.styleOpt b { font-weight: 600; color: var(--text); }
+.styleOpt small { font-size: 11.5px; color: var(--muted); }
+.styleOpt:hover { border-color: var(--border-em); }
+.styleOn { border-color: var(--accent-bd); background: var(--accent-bg); }
+.styleOpt:has(input:focus-visible) { box-shadow: var(--ring); }
+.rerun { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 7px 12px; flex-basis: 100%; justify-content: center; }
+
+.loadingText { text-align: center; font-size: 13px; color: var(--sub); margin: 4px 0 12px; }
+.skel { display: flex; flex-direction: column; gap: 14px; }
+.result { display: flex; flex-direction: column; gap: 14px; }
+
+/* Header card */
+.head { display: flex; flex-direction: column; gap: 14px; padding: 20px 22px; }
+.headTop { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.headMain { min-width: 0; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: var(--sub); margin-bottom: 4px; }
+.sym { color: var(--text); font-weight: 600; }
+.fetched { color: var(--muted); }
+.name { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.headActions { display: flex; align-items: center; gap: 8px; flex: none; }
+.verdict { font-size: 13px; padding: 6px 12px; }
+.starOn { color: var(--warn); border-color: var(--warn-bd); background: var(--warn-bg); }
+.priceRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
+.price { font-size: 36px; font-weight: 700; letter-spacing: -0.02em; }
+.change { font-size: 16px; font-weight: 600; }
+.trend { font-size: 13px; color: var(--sub); }
+.stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid var(--glass-b); margin: 0 -22px -22px; }
+.stat { padding: 12px 10px; text-align: center; border-right: 1px solid var(--glass-b); min-width: 0; }
+.stat:last-child { border-right: 0; }
+.stat dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+.stat dd { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Cards */
+.cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.cardHead h3 { font-size: 15px; font-weight: 600; }
+.range { font-size: 12px; padding: 5px 10px; border-radius: 8px; background: var(--glass); border: 1px solid var(--glass-b); color: var(--sub); }
+.muted { color: var(--sub); font-size: 13px; padding: 20px 0; }
+.rows { display: flex; flex-direction: column; }
+.row { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--glass-b); font-size: 13.5px; }
+.row:last-child { border-bottom: 0; }
+.row dt { color: var(--sub); }
+.row dd { font-weight: 600; text-align: right; }
+
+.levelBar { margin: 4px 0 12px; }
+.levelTrack { position: relative; height: 10px; border-radius: 99px; background: linear-gradient(90deg, var(--up-bg), var(--glass-b), var(--down-bg)); border: 1px solid var(--glass-b); }
+.levelTrack i { position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%; background: var(--grad); border: 2px solid var(--bg2); transform: translate(-50%, -50%); box-shadow: 0 2px 8px -2px var(--a2); }
+.levelEnds { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+.fund { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.fund .stat { border: 1px solid var(--glass-b); border-radius: 12px; background: var(--glass); text-align: left; padding: 12px 14px; }
+
+/* Report */
+.levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+.level { border: 1px solid var(--glass-b); background: var(--glass); border-radius: 12px; padding: 10px 14px; }
+.level dt { font-size: 11.5px; color: var(--sub); margin-bottom: 2px; }
+.level dd { font-size: 17px; font-weight: 700; }
+.stop { border-color: var(--down-bd); }
+.target { border-color: var(--up-bd); }
+.reportText { font-size: 14px; line-height: 1.75; color: var(--text); }
+.disclaimer { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--glass-b); font-size: 12px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-right: 0; }
+  .stat:nth-child(-n+3) { border-bottom: 1px solid var(--glass-b); }
+  .fund { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .head { padding: 16px; }
+  .stats { margin: 0 -16px -16px; }
+  .searchInput { padding-right: 106px; font-size: 14px; }
+  .searchBtn { padding: 8px 12px; font-size: 13px; }
+  .price { font-size: 30px; }
+  .name { font-size: 19px; }
+  .styleHead { margin-right: 0; }
+  .levels { grid-template-columns: 1fr; }
+}

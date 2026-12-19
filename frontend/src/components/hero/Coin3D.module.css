@@ -1,0 +1,30 @@
+.stage { perspective: 1000px; height: 400px; display: grid; place-items: center; position: relative; }
+.coin { width: 210px; height: 210px; position: relative; transform-style: preserve-3d; animation: spin 9s linear infinite; }
+.coin:hover { animation-play-state: paused; }
+.face, .edge { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; backface-visibility: hidden; }
+.face {
+  background: radial-gradient(circle at 30% 25%, var(--coin-hi), var(--coin-mid) 40%, var(--coin-lo) 80%);
+  box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.18), inset 0 0 40px rgba(0, 0, 0, 0.35);
+  font-size: 92px; font-weight: 800; color: var(--coin-ink); text-shadow: 0 2px 0 rgba(255, 255, 255, 0.5);
+}
+.front { transform: translateZ(12px); }
+.back { transform: rotateY(180deg) translateZ(12px); }
+.edge { background: var(--coin-lo); }
+@keyframes spin { to { transform: rotateY(360deg); } }
+
+.float { position: absolute; padding: 12px 16px; border-radius: 14px; font-size: 13px; color: var(--sub); animation: float 6s ease-in-out infinite; }
+.float b { display: block; font-size: 19px; color: var(--text); margin-top: 2px; }
+.float b.up { color: var(--up); }
+.float b.down { color: var(--down); }
+.fc1 { top: 36px; left: 0; }
+.fc2 { bottom: 44px; right: 0; animation-delay: -3s; }
+@keyframes float { 50% { transform: translateY(-14px); } }
+
+@media (max-width: 900px) {
+  .stage { height: 260px; }
+  .coin { width: 150px; height: 150px; }
+  .face { font-size: 64px; }
+  .fc1 { top: 16px; }
+  .fc2 { bottom: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .coin, .float { animation: none; } .coin { transform: rotateY(-18deg); } }

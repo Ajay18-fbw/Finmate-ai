@@ -26,6 +26,7 @@
   --a2: #8B5CF6;
   --a3: #22D3EE;
   --a3-text: #22D3EE;   /* cyan for small text (section labels) */
+  --grad-text: linear-gradient(135deg, #3B82F6, #8B5CF6);
   --accent: #3B82F6;        /* links, active text */
   --accent-hover: #60A5FA;
 
@@ -45,6 +46,7 @@
 
 [data-theme="light"] {
   --a3-text: #0E7490;   /* the demo's cyan is too pale for text on white */
+  --grad-text: linear-gradient(135deg, #2563EB, #7C3AED);   /* deeper, so gradient words stay readable on white */
   color-scheme: light;
 
   --bg: #F4F6FB;
@@ -93,6 +95,13 @@
   /* buttons carry white text, so they use deeper stops (4.5:1 or better) */
   --grad-btn: linear-gradient(135deg, #2563EB, #7C3AED);
   --grad-btn-hover: linear-gradient(135deg, #1D4ED8, #6D28D9);
+  --on-grad: #FFFFFF;      /* text and icons on the gradients */
+  --danger-btn: color-mix(in srgb, var(--down) 80%, #000);   /* white text stays above 4.5:1 */
+  /* the gold coin on Home (decorative, same in both themes) */
+  --coin-hi: #FFE7A3;
+  --coin-mid: #F5B84B;
+  --coin-lo: #B7791F;
+  --coin-ink: #7A4C0B;
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
 
   /* type */

@@ -1,39 +1,40 @@
-import { useState, useEffect, useRef } from "react"
+import { Suspense, lazy, useState, useEffect, useRef } from "react"
 import axios from "axios"
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router"
 import { Toaster, toast } from "sonner"
 import { Moon, Sun } from "lucide-react"
 import { AppShell } from "./components/layout/AppShell"
 import { CommandPalette } from "./components/layout/CommandPalette"
-import { Skeleton } from "./components/ui/primitives"
 import { WELCOME_MESSAGE, chatErrorText, historyToMessages } from "./features/chat/chatUtils"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
 import { API, getToken, getUser, logout, setUser, userId } from "./lib/api"
 import { EMPTY_LIST } from "./lib/format"
 import { clearLegacyPrefs, isOnboardingSkipped, legacyPatch, readLegacyPrefs, skipOnboarding } from "./lib/prefs"
 import { AuthScreen } from "./pages/Auth"
-import { ChatPage } from "./pages/Chat"
-import { ComparePage } from "./pages/Compare"
 import { HomePage } from "./pages/Home"
-import { NewsPage } from "./pages/News"
-import { ProfilePage } from "./pages/Profile"
-import { ScreenerPage } from "./pages/Screener"
-import { SipPage } from "./pages/Sip"
-import { StocksPage } from "./pages/Stocks"
-import { TaxPage } from "./pages/Tax"
-import { T } from "./theme/themes"
 import { useTheme } from "./theme/theme"
+
+// Pages other than Home load on first visit, so the first screen downloads less.
+const page = (load, name) => lazy(() => load().then(m => ({ default: m[name] })))
+const ChatPage     = page(() => import("./pages/Chat"), "ChatPage")
+const ComparePage  = page(() => import("./pages/Compare"), "ComparePage")
+const NewsPage     = page(() => import("./pages/News"), "NewsPage")
+const ProfilePage  = page(() => import("./pages/Profile"), "ProfilePage")
+const ScreenerPage = page(() => import("./pages/Screener"), "ScreenerPage")
+const SipPage      = page(() => import("./pages/Sip"), "SipPage")
+const StocksPage   = page(() => import("./pages/Stocks"), "StocksPage")
+const TaxPage      = page(() => import("./pages/Tax"), "TaxPage")
+
+function PageSkeleton() {
+  return (
+    <div className="page" role="status" aria-label="Loading page">
+      {[120, 80, 200, 160].map((h, i) => <div key={i} className="sk" style={{ height: h, marginBottom: 12 }} />)}
+    </div>
+  )
+}
 
 // ─── ROUTES ───────────────────────────────────────────────────────
 // Each page has its own URL, so refresh, the back button and shared links keep you on it.
-const PAGE_PATHS = {
-  home: "/", chat: "/chat", stocks: "/stocks", screener: "/screener", news: "/news",
-  compare: "/compare", tax: "/tax", sip: "/sip", profile: "/profile",
-}
-const pageFromPath = (pathname) => {
-  const first = pathname.split("/")[1] || "home"
-  return PAGE_PATHS[first] ? first : "home"
-}
 
 // /stocks/:symbol — when the URL's symbol changes (link, refresh, back button), open that
 // analysis unless it is already the one shown.
@@ -97,7 +98,6 @@ export default function App() {
   // Nav: the page comes from the URL
   const navigate = useNavigate()
   const location = useLocation()
-  const setTab = (key) => { if (pageFromPath(location.pathname) !== key) navigate(PAGE_PATHS[key] || "/") }
   const pathRef = useRef(location.pathname)
   useEffect(() => { pathRef.current = location.pathname }, [location.pathname])
 
@@ -207,7 +207,8 @@ export default function App() {
   }
   const isWatched = (symbol) => watchlist.some(w => w.symbol === symbol)
 
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }) }, [messages])
+  // Once a reply has been revealed word by word, show it plainly from then on.
+  const markRevealed = (i) => setMessages(p => p[i]?.fresh ? p.map((m, j) => j === i ? { ...m, fresh: false } : m) : p)
 
   // Autocomplete (skipped once when analyzeStock fills the box itself)
   const skipSuggestRef = useRef(false)
@@ -251,9 +252,9 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
         message       : userMsg,
         extra_context : stockContext,
       })
-      setMessages(p => [...p, { role: "bot", text: r.data.reply }])
+      setMessages(p => [...p, { role: "bot", text: r.data.reply, fresh: true }])   // fresh: shown word by word once
     } catch (err) {
-      setMessages(p => [...p, { role: "bot", text: `⚠️ ${chatErrorText(err)}` }])
+      setMessages(p => [...p, { role: "bot", text: chatErrorText(err), error: true }])
     } finally { setChatLoading(false) }
   }
 
@@ -265,7 +266,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     setStockData(null); setStockReport(""); setStockError("")
     try {
       const r = await axios.get(`${API}/analyze/${encodeURIComponent(s.trim())}`, { params: { trading_style: style } })
-      setStockData({ ...r.data.data, market_status: r.data.market_status, verdict: r.data.verdict, resolved: r.data.resolved, searched: r.data.searched, fetched_at: new Date() })
+      setStockData({ ...r.data.data, market_status: r.data.market_status, verdict: r.data.verdict, resolved: r.data.resolved, searched: r.data.searched, fetched_at: new Date(), trading_style: style })
       setStockReport(r.data.report)
       // On the Stocks page, put the analysed symbol in the URL (/stocks/RELIANCE.NS).
       const target = `/stocks/${encodeURIComponent(r.data.symbol)}`
@@ -309,8 +310,8 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
         {backdrop}
         <div style={{ textAlign: "center" }} role="status">
-          <div style={{ width: 48, height: 48, margin: "0 auto 14px", borderRadius: 14, background: "var(--grad)", color: "#fff", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 800 }} aria-hidden="true">₹</div>
-          <div style={{ fontSize: 14, color: T.textSub }}>Loading FinMate AI…</div>
+          <div style={{ width: 48, height: 48, margin: "0 auto 14px", borderRadius: 14, background: "var(--grad)", color: "var(--on-grad)", display: "grid", placeItems: "center", fontSize: 22, fontWeight: 800 }} aria-hidden="true">₹</div>
+          <div style={{ fontSize: 14, color: "var(--sub)" }}>Loading FinMate AI…</div>
         </div>
       </div>
     )
@@ -321,11 +322,12 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
     return (
       <div style={{ minHeight: "100vh" }}>
         {backdrop}
-        <button onClick={toggleTheme} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          style={{ position: "fixed", top: 16, right: 16, zIndex: 999, width: 38, height: 38, display: "grid", placeItems: "center", borderRadius: 11, border: `1px solid ${T.border}`, background: "var(--glass)", color: T.text }}>
+        <button onClick={toggleTheme} className="icon-btn" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          style={{ position: "fixed", top: 16, right: 16, zIndex: 20 }}>
           {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
-        <AuthScreen onAuth={handleAuth} T={T} />
+        <AuthScreen onAuth={handleAuth} />
         {toaster}
       </div>
     )
@@ -337,7 +339,7 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
       {backdrop}
 
       {/* First-login setup wizard */}
-      {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} T={T} />}
+      {showSetup && profile && <OnboardingModal name={authUser?.name?.split(" ")[0]} initial={profile} onFinish={finishSetup} onSkip={skipSetup} />}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onNavigate={(to) => navigate(to)}
         theme={theme} onToggleTheme={toggleTheme} onSignOut={logout}
@@ -346,26 +348,26 @@ AI Report Summary: ${stockReport ? stockReport.substring(0, 500) + "..." : "N/A"
 
       <AppShell user={authUser} theme={theme} onToggleTheme={toggleTheme} onOpenPalette={() => setPaletteOpen(true)} onSignOut={logout}>
       {/* ── PAGES ── */}
+      <Suspense fallback={<PageSkeleton />}>
       <Routes>
-        <Route path="/" element={<HomePage setTab={setTab} setInput={setInput} chatInputRef={chatInputRef} T={T} watchlist={watchlist} setWatchlist={setWatchlist} analyzeStock={analyzeStock} />} />
-        <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} T={T} />} />
-        <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
+        <Route path="/" element={<HomePage profile={profile} messageCount={messages.length - 1} setInput={setInput} chatInputRef={chatInputRef} watchlist={watchlist} setWatchlist={setWatchlist} />} />
+        <Route path="/chat" element={<ChatPage messages={messages} input={input} setInput={setInput} loading={chatLoading} sendMessage={sendMessage} onClearChat={clearChat} chatEndRef={chatEndRef} chatInputRef={chatInputRef} lastStockData={stockData} riskProfile={riskProfile} onRevealed={markRevealed} />} />
+        <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
         <Route path="/stocks/:symbol" element={
           <StockRoute analyzeStock={analyzeStock} stockData={stockData}>
-            <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} T={T} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />
+            <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />
           </StockRoute>} />
-        <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} T={T} />} />
-        <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} T={T} />} />
-        <Route path="/news" element={<NewsPage T={T} />} />
-        <Route path="/compare" element={<ComparePage T={T} analyzeStock={analyzeStock} setTab={setTab} />} />
-        <Route path="/screener" element={<ScreenerPage T={T} analyzeStock={analyzeStock} setTab={setTab} />} />
+        <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} />} />
+        <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} />} />
+        <Route path="/news" element={<NewsPage />} />
+        <Route path="/compare" element={<ComparePage />} />
+        <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/profile" element={(profile
-        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} T={T} watchlist={watchlist} analyzeStock={analyzeStock} setTab={setTab} />
-        : <div style={{ maxWidth: 720, margin: "0 auto", padding: "20px 20px 80px" }}>
-            {[120, 80, 200, 160].map((h, i) => <Skeleton key={i} h={h} T={T} style={{ marginBottom: 12 }} />)}
-          </div>)} />
+        ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} messageCount={messages.length - 1} watchlist={watchlist} />
+        : <PageSkeleton />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
 
       </AppShell>
       {toaster}

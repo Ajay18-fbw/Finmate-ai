@@ -1,0 +1,51 @@
+.page { min-height: 100vh; display: grid; place-items: center; padding: 72px 20px 40px; }
+.wrap { width: 100%; max-width: 440px; }
+
+.brand { text-align: center; margin-bottom: 26px; }
+.tagline { margin-top: 14px; font-size: 16px; color: var(--sub); }
+
+.card { padding: 26px; }
+
+.tabs {
+  display: flex; gap: 4px; padding: 4px; margin-bottom: 22px;
+  background: var(--glass); border: 1px solid var(--glass-b); border-radius: 12px;
+}
+.tab {
+  flex: 1; padding: 10px; border: 0; border-radius: 9px; background: none; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--sub);
+  transition: color var(--t-fast), background var(--t-fast);
+}
+.tab:hover { color: var(--text); }
+.tab.on { background: var(--grad-btn); color: var(--on-grad); box-shadow: 0 6px 18px -8px var(--a2); }
+
+.form { display: flex; flex-direction: column; gap: 16px; }
+.labelRow { display: flex; justify-content: space-between; align-items: baseline; }
+.link {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 500; color: var(--accent);
+}
+.link:hover { text-decoration: underline; }
+.hint { font-size: 12px; line-height: 1.5; color: var(--sub); }
+
+.passWrap { position: relative; }
+.passWrap :global(.fm-input) { padding-right: 48px; }
+.eye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border: 0; border-radius: 9px; background: none; color: var(--sub); cursor: pointer;
+}
+.eye:hover { color: var(--text); background: var(--glass); }
+
+.submit { width: 100%; padding: 13px; font-size: 15px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.terms { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.6; }
+
+.trust {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 20px; margin-top: 22px;
+  font-size: 13px; color: var(--sub);
+}
+.trust > span { display: inline-flex; align-items: center; gap: 7px; }
+
+@media (max-width: 480px) {
+  .card { padding: 20px; }
+  .page { padding-top: 64px; }
+}

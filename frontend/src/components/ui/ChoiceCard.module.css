@@ -1,0 +1,18 @@
+.choice {
+  position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; cursor: pointer; overflow: hidden;
+  border-radius: 16px; background: var(--glass); border: 1px solid var(--glass-b);
+}
+.choice:hover { border-color: var(--border-em); }
+.checked {
+  border-color: color-mix(in srgb, var(--c) 70%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, var(--glass));
+  box-shadow: 0 14px 34px -18px var(--c), inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent);
+}
+.choice:has(.radio:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.radio { position: absolute; opacity: 0; pointer-events: none; }
+.icon {
+  flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 19px;
+  background: color-mix(in srgb, var(--c) 18%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+}
+.label { display: block; font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.desc { display: block; font-size: 13px; color: var(--sub); line-height: 1.5; }

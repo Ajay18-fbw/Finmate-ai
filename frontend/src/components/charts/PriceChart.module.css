@@ -1,0 +1,8 @@
+.chart { height: 320px; border-radius: 12px; overflow: hidden; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; font-size: 12.5px; margin-bottom: 10px; min-height: 20px; }
+.time { color: var(--sub); }
+.k { color: var(--muted); }
+.up { color: var(--up); font-weight: 600; }
+.down { color: var(--down); font-weight: 600; }
+.empty { color: var(--sub); font-size: 13px; padding: 28px 8px; text-align: center; }
+@media (max-width: 768px) { .chart { height: 240px; } }

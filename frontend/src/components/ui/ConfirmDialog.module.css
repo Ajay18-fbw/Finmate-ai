@@ -26,8 +26,8 @@
 .cancel:disabled, .confirm:disabled { opacity: 0.6; cursor: default; }
 .cancel { background: var(--glass); color: var(--text); border: 1px solid var(--glass-b); }
 .cancel:hover { border-color: var(--border-em); }
-.confirm { border: 0; color: #fff; background: var(--grad-btn); box-shadow: 0 8px 24px -8px var(--a2); }
-.confirmDanger { background: color-mix(in srgb, var(--down) 80%, #000);   /* white text stays above 4.5:1 */
+.confirm { border: 0; color: var(--on-grad); background: var(--grad-btn); box-shadow: 0 8px 24px -8px var(--a2); }
+.confirmDanger { background: var(--danger-btn);   /* white text stays above 4.5:1 */
   box-shadow: 0 8px 24px -10px var(--down); }
 .confirmDanger:hover { filter: brightness(1.08); }
 

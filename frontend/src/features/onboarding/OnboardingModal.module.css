@@ -1,0 +1,42 @@
+.dialog {
+  padding: 0; border: 0; background: transparent; color: var(--text);
+  width: 520px; max-width: calc(100vw - 24px); max-height: calc(100vh - 32px); margin: auto; overflow: visible;
+}
+.dialog::backdrop { background: rgba(3, 6, 14, 0.62); backdrop-filter: blur(8px); }
+.panel {
+  background: var(--bg2); border: 1px solid var(--glass-b); border-radius: 22px; padding: 26px;
+  box-shadow: var(--shadow-pop); max-height: calc(100vh - 32px); overflow-y: auto;
+  animation: pop 0.32s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
+
+.progress { height: 6px; border-radius: 99px; background: var(--glass-b); overflow: hidden; margin-bottom: 18px; }
+.progress i { display: block; height: 100%; border-radius: 99px; background: var(--grad); transition: width 0.6s cubic-bezier(.2, .8, .2, 1); }
+.stepNo { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--a3-text); margin-bottom: 6px; }
+.title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px; }
+.body { animation: fadeUp 0.3s var(--ease) both; }
+.lead { font-size: 14px; color: var(--sub); line-height: 1.6; margin-bottom: 16px; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+.savings { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+.good { color: var(--up); background: var(--up-bg); border: 1px solid var(--up-bd); }
+.bad { color: var(--down); background: var(--down-bg); border: 1px solid var(--down-bd); }
+.savingsNum { font-weight: 700; font-size: 16px; }
+
+.choices { border: 0; display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; }
+.actions { display: flex; gap: 10px; margin-top: 22px; }
+.primary { flex: 1; padding: 12px; font-size: 15px; }
+.skip {
+  display: block; margin: 14px auto 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--sub); text-decoration: underline; text-underline-offset: 3px;
+}
+.skip:hover { color: var(--text); }
+
+@media (max-width: 520px) {
+  .panel { padding: 20px; }
+  .two, .grid2 { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .panel, .body { animation: none; } .progress i { transition: none; } }

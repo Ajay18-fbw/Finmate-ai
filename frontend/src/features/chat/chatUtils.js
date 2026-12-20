@@ -17,3 +17,36 @@ export const historyToMessages = (conversation) => [
   WELCOME_MESSAGE,
   ...(conversation || []).map(m => ({ role: m.role === "assistant" ? "bot" : "user", text: m.content })),
 ]
+
+// The last analysed stock, sent with each message as extra context for the AI.
+export function buildStockContext(stock, report) {
+  if (!stock) return ""
+  return `
+LAST ANALYZED STOCK (use this data to answer stock-related questions):
+Symbol: ${stock.symbol}
+Company: ${stock.name}
+Current Price: ${stock.currency} ${stock.current_price}
+Sector: ${stock.sector}
+Change 1D: ${stock.price_change_1d}%  | 1M: ${stock.price_change_1m}%  | 1Y: ${stock.price_change_1y}%
+RSI: ${stock.rsi} (${stock.rsi_signal})
+MACD: ${stock.macd_signal}
+MA50: ${stock.ma50} | MA200: ${stock.ma200}
+Support: ${stock.support} | Resistance: ${stock.resistance}
+Trend: ${stock.trend}
+P/E: ${stock.pe_ratio} | EPS: ${stock.eps}
+Market Cap: ${stock.market_cap}
+AI Report Summary: ${report ? report.substring(0, 500) + "..." : "N/A"}
+`
+}
+
+// Conversations (newest first) -> [{label, items}] for Today / Yesterday / Earlier, by last activity.
+export function groupByDay(conversations, todayStart) {
+  const d = new Date(todayStart); d.setDate(d.getDate() - 1)
+  const yesterdayStart = d.getTime()
+  const groups = [{ label: "Today", items: [] }, { label: "Yesterday", items: [] }, { label: "Earlier", items: [] }]
+  for (const c of conversations) {
+    const t = Date.parse(c.updated_at)
+    groups[t >= todayStart ? 0 : t >= yesterdayStart ? 1 : 2].items.push(c)
+  }
+  return groups.filter(g => g.items.length)
+}

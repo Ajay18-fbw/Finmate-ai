@@ -1,7 +1,44 @@
-.page { max-width: 900px; margin: 0 auto; padding: 18px 20px 0; }
-.card {
-  display: flex; flex-direction: column; padding: 0;
-  height: calc(100dvh - var(--topbar-h) - 40px - 36px); min-height: 460px;
+.page {
+  --chat-h: calc(100dvh - var(--topbar-h) - 40px - 36px);
+  max-width: 1240px; margin: 0 auto; padding: 18px 20px 0;
+  display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 16px; align-items: start;
+}
+.card { display: flex; flex-direction: column; padding: 0; height: var(--chat-h); min-height: 460px; min-width: 0; }
+
+/* ── Chat list (a drawer on narrow screens) ── */
+.side { display: flex; flex-direction: column; gap: 10px; padding: 12px; height: var(--chat-h); min-height: 460px; }
+.sideHead { display: flex; align-items: center; gap: 8px; }
+.newBtn { flex: 1; height: 42px; font-size: 14px; gap: 8px; }
+.search { position: relative; }
+.search > svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.searchInput { padding: 9px 12px 9px 33px; font-size: 13.5px; border-radius: 10px; }
+.groups { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px 6px; overscroll-behavior: contain; }
+.groupLabel { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 12px 8px 6px; }
+.items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.item { position: relative; border-radius: 10px; transition: background var(--t-fast); }
+.item:hover, .item:focus-within { background: var(--glass); }
+.item.itemActive { background: var(--accent-bg); }
+.itemLink { display: block; padding: 9px 10px; border-radius: 10px; font-size: 13.5px; color: var(--sub); text-decoration: none; }
+.itemActive .itemLink { color: var(--text); font-weight: 600; }
+.itemTitle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Rename and delete: shown on hover or keyboard focus, always on the open chat and on touch screens */
+.itemActions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; opacity: 0; transition: opacity var(--t-fast); }
+.item:hover .itemActions, .item:focus-within .itemActions, .itemActive .itemActions { opacity: 1; }
+.item:hover .itemLink, .item:focus-within .itemLink, .itemActive .itemLink { padding-right: 68px; }
+.itemBtn {
+  width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; cursor: pointer;
+  border: 0; background: transparent; color: var(--sub);
+}
+.itemBtn:hover { background: var(--bg3); color: var(--text); }
+.itemDel:hover { background: var(--down-bg); color: var(--down); }
+.renameInput { padding: 7px 10px; font-size: 13.5px; border-radius: 10px; }
+.sideNote { font-size: 13px; color: var(--sub); line-height: 1.55; padding: 14px 8px; }
+.textBtn { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.skRow { height: 34px; border-radius: 10px; margin: 8px 0; }
+.backdrop { display: none; }
+@media (hover: none) {
+  .itemActions { opacity: 1; }
+  .itemLink { padding-right: 68px; }
 }
 
 .head { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--glass-b); }
@@ -10,7 +47,7 @@
   background: var(--grad); color: var(--on-grad); font-weight: 800; font-size: 16px; box-shadow: 0 6px 18px -6px var(--a2);
 }
 .who { min-width: 0; }
-.name { font-size: 16px; font-weight: 700; }
+.name { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--sub); }
 .status b { color: var(--text); text-transform: capitalize; font-weight: 600; }
 .headRight { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -53,6 +90,9 @@
 @keyframes float { 50% { transform: translateY(-12px); } }
 .introTitle { font-size: 22px; font-weight: 700; margin-bottom: 8px; }
 .introText { font-size: 14px; color: var(--sub); line-height: 1.6; }
+.noticeBtn { margin-top: 16px; }
+.loadingMsgs { display: flex; flex-direction: column; gap: 14px; }
+.skMine { align-self: flex-end; }
 
 .bottom { padding: 12px 20px 14px; border-top: 1px solid var(--glass-b); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
@@ -63,10 +103,27 @@
 .send { flex: none; height: 46px; padding: 0 18px; font-size: 14px; gap: 8px; }
 .hint { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
 
+@media (max-width: 900px) {
+  .page { grid-template-columns: minmax(0, 1fr); }
+  .side {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 330;   /* above the top bar and the tab bar */
+    width: min(300px, 86vw); height: auto; min-height: 0;
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+    border-radius: 0 18px 18px 0; background: var(--bg2); box-shadow: var(--shadow-pop);
+    transform: translateX(-105%); visibility: hidden;
+    transition: transform 0.25s var(--ease), visibility 0s linear 0.25s;
+  }
+  .side.open { transform: none; visibility: visible; transition: transform 0.25s var(--ease); }
+  .backdrop { display: block; position: fixed; inset: 0; z-index: 325; background: rgba(3, 6, 14, 0.55); animation: fade 0.2s ease; }
+}
+@keyframes fade { from { opacity: 0; } }
+
 @media (max-width: 768px) {
   .page { padding: 10px 10px 0; }
   .card { height: calc(100dvh - var(--topbar-h) - 40px - var(--tabbar-h) - 20px); min-height: 380px; border-radius: 16px; }
-  .head { padding: 12px 14px; }
+  .head { padding: 12px 14px; gap: 10px; }
+  .clearText { display: none; }
+  .clear { padding: 8px 10px; }
   .list { padding: 14px; }
   .msg { max-width: 86%; font-size: 14px; }
   .bottom { padding: 10px 12px 12px; }
@@ -75,4 +132,7 @@
   .hint { display: none; }
   .context { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .row, .introIll, .typing i { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .row, .introIll, .typing i, .backdrop { animation: none; }
+  .side, .side.open { transition: none; }
+}

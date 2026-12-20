@@ -3,8 +3,8 @@ load_dotenv()  # before importing modules that read the environment
 
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
-from typing import Literal, Optional
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Literal, Optional
 from datetime import date
 import uuid
 from stock_data import get_stock_data
@@ -13,6 +13,8 @@ from tax_calculator import calculate_tax
 from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestions
 from market_utils import get_market_status
 import market_summary
+import conversations
+from conversations import ai_title, fallback_title, now_iso
 from symbols import resolve_known, pick_search_result, search_local
 from verdict import extract_verdict
 from auth import (
@@ -24,6 +26,7 @@ from groq import APIError
 from ai_client import client, complete, reply_language, AINotConfigured, AI_OFF_MESSAGE, AI_ERROR_MESSAGE
 import yfinance as yf
 import logging, math, re
+from concurrent.futures import ThreadPoolExecutor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("finmate")
@@ -47,6 +50,7 @@ app.add_middleware(
 @app.on_event("startup")
 def startup():
     init_db()
+    conversations.init_tables()      # also moves each user's old single chat into a conversation
 
 def clean_data(obj):
     if isinstance(obj, dict):
@@ -84,8 +88,17 @@ class LoginRequest(BaseModel):
 class ChatRequest(BaseModel):
     # Salary, expenses and risk profile come from the saved profile only, so the
     # Profile page is the one place they are set (extra fields are ignored).
-    message      : str = Field(min_length=1, max_length=2000)
-    extra_context: str = Field("", max_length=4000)
+    message        : str = Field(min_length=1, max_length=2000)
+    extra_context  : str = Field("", max_length=4000)
+    conversation_id: Optional[int] = Field(None, ge=1)   # missing: start a new conversation
+
+ChatTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=conversations.TITLE_MAX)]
+
+class NewConversation(BaseModel):
+    title: ChatTitle = conversations.DEFAULT_TITLE
+
+class RenameConversation(BaseModel):
+    title: ChatTitle
 
 RiskProfile  = Literal["conservative", "moderate", "aggressive"]
 TradingStyle = Literal["intraday", "swing", "positional", "longterm"]
@@ -160,8 +173,7 @@ def register(req: RegisterRequest):
         conn.commit()
         save_user_profile(user_id, {
             "salary": 0, "expenses": 0, "goals": [],
-            "risk_profile": "moderate", "trading_style": "swing",
-            "conversation": [], "watchlist": []
+            "risk_profile": "moderate", "trading_style": "swing", "watchlist": []
         })
         token = create_token(user_id, email, req.name.strip())
         return {"success": True, "token": token,
@@ -203,7 +215,9 @@ def login(req: LoginRequest):
 @app.get("/auth/me")
 def get_me(current_user: dict = Depends(get_current_user)):
     profile = load_user_profile(current_user["user_id"])
-    return {"success": True, "user": current_user, "profile": {**profile, "goals": goal_views(profile)}}
+    # "conversation" is for clients from before multiple chats: the latest chat, as they knew it.
+    return {"success": True, "user": current_user,
+            "profile": {**profile, "goals": goal_views(profile), "conversation": latest_history(current_user["user_id"])}}
 
 @app.post("/auth/update-profile")
 def update_profile(req: ProfileUpdate, current_user: dict = Depends(get_current_user)):
@@ -330,8 +344,19 @@ def tax_facts(monthly_salary: int) -> str:
 
 @app.post("/chat")
 def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
+    uid = current_user["user_id"]
     try:
-        profile      = load_user_profile(current_user["user_id"])
+        asked_at = now_iso()
+        if req.conversation_id is not None:
+            history = conversations.get_messages(uid, req.conversation_id, last=12)
+            if history is None:
+                raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
+            history = [{"role": m["role"], "content": m["content"]} for m in history]
+            title_job = None
+        else:
+            history = []
+            title_job = _title_pool.submit(ai_title, req.message)   # runs while the reply is written
+        profile      = load_user_profile(uid)
         risk_profile = profile.get("risk_profile") or "moderate"
         risk_emoji   = {"conservative": "🛡️", "moderate": "⚖️", "aggressive": "🚀"}.get(risk_profile, "⚖️")
         goals_text   = "; ".join(describe_goal(g) for g in goal_views(profile)) or "Not set"
@@ -373,21 +398,28 @@ earlier messages were in another language. When unsure, use English. Keep ₹ am
 tickers and tax section numbers (80C, 80D) as they are.
 """
         msgs = [{"role": "system", "content": system_prompt}]
-        msgs.extend(profile["conversation"][-12:])
+        msgs.extend(history)
         msgs.append({"role": "user", "content": req.message})
         # Last word before the reply: models follow this over the style of earlier messages.
-        greeting = "You may greet the user briefly." if not profile["conversation"] else \
+        greeting = "You may greet the user briefly." if not history else \
                    "Do not greet or say Namaste/Hello: this is an ongoing chat, answer directly."
         msgs.append({"role": "system", "content": f"Reply in {language}. {greeting}"})
         reply = complete(msgs, max_tokens=1000, temperature=0.65)
-        if profile["conversation"]:
+        if history:
             reply = drop_greeting(reply)        # models copy the greeting of earlier replies
         if not reply:
             raise HTTPException(status_code=503, detail=AI_ERROR_MESSAGE)
-        profile["conversation"].append({"role": "user",      "content": req.message})
-        profile["conversation"].append({"role": "assistant", "content": reply})
-        save_user_profile(current_user["user_id"], profile)
-        return {"success": True, "reply": reply}
+        title = None
+        if title_job:
+            try:
+                title = title_job.result(timeout=TITLE_WAIT_SECONDS)
+            except Exception:
+                title = fallback_title(req.message)
+        conv, created = conversations.add_exchange(uid, req.conversation_id, req.message, reply, title, asked_at)
+        if conv is None:                        # deleted while the reply was on its way
+            raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
+        return {"success": True, "reply": reply, "conversation_id": conv["id"], "title": conv["title"],
+                "created": created, "updated_at": conv["updated_at"]}
     except AINotConfigured:
         raise HTTPException(status_code=503, detail=AI_OFF_MESSAGE)
     except APIError:
@@ -398,18 +430,66 @@ tickers and tax section numbers (80C, 80D) as they are.
     except Exception:
         raise server_error("Chat is unavailable right now. Please try again.")
 
+# For clients from before multiple chats: these act on the most recent conversation.
+def latest_history(user_id: int) -> list:
+    """The latest conversation's last 30 messages as [{role, content}], oldest first."""
+    latest = conversations.latest_conversation(user_id)
+    if not latest:
+        return []
+    return [{"role": m["role"], "content": m["content"]}
+            for m in conversations.get_messages(user_id, latest["id"], last=30) or []]
+
 @app.get("/chat/history")
 def chat_history(current_user: dict = Depends(get_current_user)):
-    """The saved conversation (last 30 messages), oldest first."""
-    profile = load_user_profile(current_user["user_id"])
-    return {"success": True, "messages": profile["conversation"]}
+    """The latest conversation (last 30 messages), oldest first."""
+    return {"success": True, "messages": latest_history(current_user["user_id"])}
 
 @app.delete("/chat/history")
 def clear_chat_history(current_user: dict = Depends(get_current_user)):
-    """Forget the conversation: the AI stops seeing it too."""
-    profile = load_user_profile(current_user["user_id"])
-    profile["conversation"] = []
-    save_user_profile(current_user["user_id"], profile)
+    """Delete the latest conversation: the AI stops seeing it too."""
+    latest = conversations.latest_conversation(current_user["user_id"])
+    if latest:
+        conversations.delete_conversation(current_user["user_id"], latest["id"])
+    return {"success": True}
+
+# ─── CONVERSATIONS ────────────────────────────────────────────────
+# Someone else's conversation gets the same 404 as one that doesn't exist.
+CHAT_NOT_FOUND = "Chat not found. It may have been deleted."
+TITLE_WAIT_SECONDS = 10
+_title_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="chat-title")
+
+def _tidy_title(title: str) -> str:
+    return " ".join(title.split())
+
+@app.get("/conversations")
+def list_conversations(current_user: dict = Depends(get_current_user)):
+    """The user's conversations, most recent activity first."""
+    return {"success": True, "conversations": conversations.list_conversations(current_user["user_id"])}
+
+@app.post("/conversations")
+def create_conversation(req: Optional[NewConversation] = None, current_user: dict = Depends(get_current_user)):
+    title = _tidy_title(req.title) if req else conversations.DEFAULT_TITLE
+    return {"success": True, "conversation": conversations.create_conversation(current_user["user_id"], title)}
+
+@app.get("/conversations/{conversation_id}/messages")
+def conversation_messages(conversation_id: int, current_user: dict = Depends(get_current_user)):
+    uid = current_user["user_id"]
+    conv = conversations.get_conversation(uid, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
+    return {"success": True, "conversation": conv, "messages": conversations.get_messages(uid, conversation_id) or []}
+
+@app.patch("/conversations/{conversation_id}")
+def rename_conversation(conversation_id: int, req: RenameConversation, current_user: dict = Depends(get_current_user)):
+    conv = conversations.rename_conversation(current_user["user_id"], conversation_id, _tidy_title(req.title))
+    if not conv:
+        raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
+    return {"success": True, "conversation": conv}
+
+@app.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: int, current_user: dict = Depends(get_current_user)):
+    if not conversations.delete_conversation(current_user["user_id"], conversation_id):
+        raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
     return {"success": True}
 
 # ─── GOALS ────────────────────────────────────────────────────────

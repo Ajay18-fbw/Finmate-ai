@@ -57,6 +57,11 @@
 /* Cards */
 .cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
 .cardHead h3 { font-size: 15px; font-weight: 600; }
+.learn {
+  flex: none; font-size: 12px; font-weight: 600; color: var(--accent); text-decoration: none;
+  padding: 3px 9px; border-radius: 999px; background: var(--accent-bg); border: 1px solid var(--accent-bd);
+}
+.learn:hover { text-decoration: underline; }
 .reportHead { flex-wrap: wrap; }
 .reportActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .action { font-size: 13px; padding: 7px 12px; gap: 6px; }

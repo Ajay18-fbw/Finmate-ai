@@ -17,9 +17,11 @@ const forgetLast = (uid, id) => {
 // list:    the conversations, newest activity first ({status: loading | ready | error, items})
 // threads: messages of each chat opened so far, by key ({status: ready | error | missing, messages})
 // pending: key of the chat waiting for a reply (one at a time)
+// lessons: the Learn lesson each saved chat was started from ({id, title}), for this visit
 export function useChat(uid) {
   const [list, setList] = useState({ status: "loading", items: [] })
   const [threads, setThreads] = useState({})
+  const [lessons, setLessons] = useState({})
   const [pending, setPending] = useState(null)
   const pendingRef = useRef(null)
   const requested = useRef(new Set())        // chats whose messages were asked for
@@ -56,15 +58,17 @@ export function useChat(uid) {
     ensureThread(id)
   }, [ensureThread])
 
-  // Send a message in chat `key` (an id, or NEW to start a conversation).
+  // Send a message in chat `key` (an id, or NEW to start a conversation), with an optional
+  // lesson ({id, title}) the AI should use as context.
   // Resolves to {id, created} once the reply is saved, or null if it failed (the error shows in the chat).
-  const send = useCallback(async (key, text, extraContext) => {
+  const send = useCallback(async (key, text, extraContext, lesson) => {
     pendingRef.current = key; setPending(key)
     setThreads(t => ({ ...t, [key]: { status: "ready", messages: [...(t[key]?.messages || [WELCOME_MESSAGE]), { role: "user", text }] } }))
     try {
       const r = await axios.post(`${API}/chat`, {
         message: text, extra_context: extraContext || "",
         ...(key === NEW ? {} : { conversation_id: key }),
+        ...(lesson ? { lesson_id: lesson.id } : {}),
       })
       const { reply, conversation_id: id, title, created, updated_at } = r.data
       requested.current.add(id)
@@ -76,12 +80,16 @@ export function useChat(uid) {
         const old = items.find(c => c.id === id)
         return [{ ...(old || { created_at: updated_at }), id, title, updated_at }, ...items.filter(c => c.id !== id)]
       }))
+      if (lesson) setLessons(l => ({ ...l, [id]: lesson }))
       return { id, created }
     } catch (err) {
+      // A 404 means the chat was deleted, or the lesson was (it's checked first).
+      const lessonGone = Boolean(lesson) && err.response?.status === 404 && /lesson/i.test(String(err.response?.data?.detail))
+      if (lessonGone) setLessons(l => without(l, key))
       setThreads(t => t[key]
         ? { ...t, [key]: { ...t[key], messages: [...t[key].messages, { role: "bot", text: chatErrorText(err), error: true }] } }
         : t)
-      if (err.response?.status === 404 && key !== NEW) setList(editItems(items => items.filter(c => c.id !== key)))
+      if (err.response?.status === 404 && key !== NEW && !lessonGone) setList(editItems(items => items.filter(c => c.id !== key)))
       return null
     } finally {
       pendingRef.current = null; setPending(null)
@@ -130,8 +138,10 @@ export function useChat(uid) {
     try { return Number(sessionStorage.getItem(lastKey(uid))) || null } catch { return null }
   }, [uid])
 
-  return { list, threads, pending, loadList, retryList, ensureThread, retryThread, send, rename, remove,
-           resetDraft, markRevealed, remember, lastOpened }
+  const forgetLesson = useCallback((id) => setLessons(l => without(l, id)), [])
+
+  return { list, threads, pending, lessons, loadList, retryList, ensureThread, retryThread, send, rename, remove,
+           resetDraft, markRevealed, remember, lastOpened, forgetLesson }
 }
 
 // ─── Start of today (local time), updated at midnight ─────────────

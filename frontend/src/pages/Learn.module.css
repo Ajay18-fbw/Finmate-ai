@@ -1,0 +1,118 @@
+/* ── /learn ── */
+.banner {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; line-height: 1.55;
+}
+.banner p { flex: 1 1 200px; color: var(--sub); }
+.banner b { color: var(--text); }
+.bannerIcon { flex: none; color: var(--accent); }
+.bannerSk { height: 92px; border-radius: var(--r-lg); margin-bottom: 22px; }
+.nextName { display: block; color: var(--text); font-weight: 600; font-size: 15px; }
+.muted { color: var(--sub); font-weight: 400; }
+.linkBtn { text-decoration: none; }
+.ringText { font-size: 13px; font-weight: 700; color: var(--text); }
+.ringSmall { font-size: 11px; font-weight: 700; color: var(--text); }
+
+.tracks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.track { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.trackHead { display: flex; align-items: center; gap: 14px; }
+.trackIcon {
+  flex: none; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center;
+  font-size: 18px; font-weight: 800; color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+}
+.trackText { min-width: 0; }
+.trackTitle { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.trackSummary { color: var(--sub); font-size: 13px; line-height: 1.5; margin-top: 2px; }
+
+.lessons { list-style: none; display: grid; gap: 6px; }
+.lesson {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; text-decoration: none;
+  border: 1px solid transparent; transition: background var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+.lesson:hover { background: var(--glass); border-color: var(--glass-b); }
+.lesson:hover .chev { transform: translateX(2px); color: var(--text); }
+.dot {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; color: var(--sub); background: var(--glass); border: 1px solid var(--glass-b);
+}
+.dotDone { color: var(--on-grad); background: var(--up); border-color: var(--up); }
+.lessonText { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.lessonTitle { font-weight: 600; font-size: 14px; }
+.lessonMeta { font-size: 12px; color: var(--sub); }
+.chev { flex: none; color: var(--sub); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
+
+.note { margin-top: 22px; font-size: 12px; color: var(--sub); line-height: 1.5; }
+
+/* ── /learn/:lessonId ── */
+.crumbs { margin-bottom: 14px; }
+.crumbLink {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--sub); text-decoration: none;
+}
+.crumbLink:hover { color: var(--text); }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+/* minmax(0, 1fr): a wide table scrolls inside its card instead of stretching the page */
+.article { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; max-width: 780px; }
+.head { margin-bottom: 4px; }
+.title { margin-bottom: 6px; }
+.summary { color: var(--sub); font-size: 15px; line-height: 1.6; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; font-size: 13px; color: var(--sub); }
+.meta > span { display: inline-flex; align-items: center; gap: 6px; }
+.doneTag { color: var(--up); font-weight: 600; }
+.askBtn { margin-top: 16px; font-size: 13.5px; }
+
+.reading { font-size: 15px; line-height: 1.7; padding: 22px 24px; }
+.reading :global(.md-h) { font-size: 16px; margin-top: 18px; }
+.reading :global(.md-table) { margin: 12px 0; }
+.reading table { font-size: 13.5px; }
+.reading th, .reading td { white-space: normal; padding: 8px 12px; }
+.reading td:not(:first-child) { white-space: nowrap; }
+.example { border-color: var(--accent-bd); }
+.sectionTitle { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; margin-bottom: 10px; }
+.sectionTitle span {
+  width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 14px;
+  color: var(--on-grad); background: var(--grad);
+}
+.quizCard { padding: 22px 24px; }
+.quizIntro { color: var(--sub); font-size: 13.5px; margin: -4px 0 16px; line-height: 1.5; }
+
+.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pageLink {
+  display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; text-decoration: none; font-size: 13px;
+  background: var(--glass); border: 1px solid var(--glass-b); transition: border-color var(--t-fast);
+}
+.pageLink:hover { border-color: var(--border-em); }
+.pageLink b { font-size: 14px; color: var(--text); }
+.pageNext { text-align: right; grid-column: 2; }
+
+.side { position: sticky; top: calc(var(--topbar-h) + 20px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.sideHead { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.sideTitle { font-size: 15px; font-weight: 700; }
+.sideList { list-style: none; display: grid; gap: 2px; }
+.sideItem {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px;
+  font-size: 13.5px; line-height: 1.35; color: var(--sub); text-decoration: none;
+}
+.sideItem .dot { width: 22px; height: 22px; font-size: 11px; }
+.sideItem:hover { color: var(--text); background: var(--glass); }
+.here { color: var(--text); font-weight: 600; background: var(--accent-bg); }
+.sideCta { display: grid; gap: 12px; line-height: 1.55; color: var(--sub); font-size: 13.5px; }
+.sideCta b { color: var(--text); }
+.side .note { margin-top: 0; }
+
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; }
+  .article { max-width: none; }
+}
+@media (max-width: 760px) {
+  .tracks { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .reading, .quizCard { padding: 18px 16px; }
+  .reading { font-size: 14.5px; }
+  .reading th, .reading td, .reading td:not(:first-child) { white-space: normal; padding: 7px 9px; }
+  .pager { grid-template-columns: minmax(0, 1fr); }
+  .pageNext { grid-column: auto; }
+  .banner :global(.fm-btn) { flex: 1 1 100%; }
+}

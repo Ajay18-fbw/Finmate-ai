@@ -29,6 +29,16 @@
 .bars { width: 64px; height: 40px; display: flex; align-items: flex-end; gap: 3px; }
 .bars i { flex: 1; border-radius: 3px 3px 1px 1px; opacity: 0.85; }
 .chatIc { font-size: 28px; opacity: 0.8; }
+.learn { display: flex; align-items: center; gap: 16px; margin-top: 18px; flex-wrap: wrap; }
+.learnSk { height: 88px; margin-top: 18px; border-radius: var(--r-lg); }
+.learnIc { font-size: 30px; flex: none; }
+.learnPct { font-size: 12px; font-weight: 700; color: var(--text); font-family: var(--mono); }
+.learnText { flex: 1 1 260px; min-width: 0; }
+.learnText .statTitle { margin-bottom: 2px; }
+.learnText p { font-size: 15px; line-height: 1.5; }
+.learnMeta { color: var(--sub); font-size: 13px; }
+.learnBtn { text-decoration: none; flex: none; }
+@media (max-width: 520px) { .learnBtn { flex: 1 1 100%; } }
 
 /* Features */
 .feat {

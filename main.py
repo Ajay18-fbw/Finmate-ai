@@ -14,12 +14,13 @@ from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestion
 from market_utils import get_market_status
 import market_summary
 import conversations
+import learn
 from conversations import ai_title, fallback_title, now_iso
 from symbols import resolve_known, pick_search_result, search_local
 from verdict import extract_verdict
 from auth import (
     init_db, get_db, hash_password, verify_password,
-    create_token, get_current_user,
+    create_token, get_current_user, get_optional_user,
     load_user_profile, save_user_profile, normalize_goal
 )
 from groq import APIError
@@ -51,6 +52,7 @@ app.add_middleware(
 def startup():
     init_db()
     conversations.init_tables()      # also moves each user's old single chat into a conversation
+    learn.init_tables()
 
 def clean_data(obj):
     if isinstance(obj, dict):
@@ -91,6 +93,7 @@ class ChatRequest(BaseModel):
     message        : str = Field(min_length=1, max_length=2000)
     extra_context  : str = Field("", max_length=4000)
     conversation_id: Optional[int] = Field(None, ge=1)   # missing: start a new conversation
+    lesson_id      : Optional[str] = Field(None, max_length=64)   # chat opened from a lesson
 
 ChatTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=conversations.TITLE_MAX)]
 
@@ -347,6 +350,11 @@ def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
     uid = current_user["user_id"]
     try:
         asked_at = now_iso()
+        lesson = None
+        if req.lesson_id:
+            lesson = learn.get_lesson(req.lesson_id)
+            if not lesson:
+                raise HTTPException(status_code=404, detail=LESSON_NOT_FOUND)
         if req.conversation_id is not None:
             history = conversations.get_messages(uid, req.conversation_id, last=12)
             if history is None:
@@ -367,6 +375,11 @@ def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
         today        = date.today()
         language     = reply_language(req.message)
         tax_block    = tax_facts(profile["salary"])
+        lesson_block = ""
+        if lesson:
+            lesson_block = ("\n════════════════════\nLESSON THE USER IS STUDYING (they opened this chat from it in FinMate's "
+                            "Learn section; explain it simply, build on its example, and keep answers educational):\n"
+                            f"{learn.lesson_context(lesson)}\n════════════════════")
         system_prompt = f"""You are FinMate AI — a dual-expert financial advisor. Today is {today:%d %B %Y} (Indian financial year {today.year if today.month >= 4 else today.year - 1}-{str((today.year + 1 if today.month >= 4 else today.year) % 100).zfill(2)}); count time to goals from today.
 🏦 CA EXPERTISE: Tax planning (80C/80D/HRA/NPS), ITR, old vs new regime, salary structuring
 📈 BROKER EXPERTISE: Stock entry/exit/stop-loss/target, portfolio allocation, MF selection, SIP strategy
@@ -379,7 +392,7 @@ USER:
 • Goals       : {goals_text}
 • Risk Profile: {risk_emoji} {risk_profile.upper()}
 • Trading style: {profile.get('trading_style') or 'swing'}
-{tax_block}{stock_block}
+{tax_block}{stock_block}{lesson_block}
 
 RULES:
 1. Specific ₹ amounts + % always
@@ -491,6 +504,46 @@ def delete_conversation(conversation_id: int, current_user: dict = Depends(get_c
     if not conversations.delete_conversation(current_user["user_id"], conversation_id):
         raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
     return {"success": True}
+
+# ─── LEARN ────────────────────────────────────────────────────────
+# Lessons are public; taking a quiz saves progress only when logged in.
+LESSON_NOT_FOUND = "Lesson not found. It may have been renamed or removed."
+
+class QuizAnswers(BaseModel):
+    answers: list[int] = Field(max_length=10)    # chosen option index for each question, in order
+
+def lesson_or_404(lesson_id: str) -> dict:
+    lesson = learn.get_lesson(lesson_id)
+    if not lesson:
+        raise HTTPException(status_code=404, detail=LESSON_NOT_FOUND)
+    return lesson
+
+@app.get("/learn/tracks")
+def learn_tracks():
+    return {"success": True, "tracks": learn.tracks_view()}
+
+@app.get("/learn/lessons/{lesson_id}")
+def learn_lesson(lesson_id: str):
+    return {"success": True, "lesson": learn.lesson_view(lesson_or_404(lesson_id))}
+
+@app.post("/learn/lessons/{lesson_id}/quiz")
+def learn_quiz(lesson_id: str, req: QuizAnswers, current_user: Optional[dict] = Depends(get_optional_user)):
+    lesson = lesson_or_404(lesson_id)
+    quiz = lesson["quiz"]
+    if len(req.answers) != len(quiz):
+        raise HTTPException(status_code=422, detail=f"Answer all {len(quiz)} questions, then check your answers.")
+    for n, (answer, q) in enumerate(zip(req.answers, quiz), start=1):
+        if not 0 <= answer < len(q["options"]):
+            raise HTTPException(status_code=422, detail=f"Question {n} has {len(q['options'])} options. Pick one of them.")
+    result = learn.score_quiz(lesson, req.answers)
+    progress = learn.record_quiz(current_user["user_id"], lesson["id"], result["percent"]) if current_user else None
+    return {"success": True, **result, "saved": progress is not None, "progress": progress}
+
+@app.get("/learn/progress")
+def learn_progress(current_user: dict = Depends(get_current_user)):
+    progress = learn.get_progress(current_user["user_id"])
+    return {"success": True, "progress": sorted(progress.values(), key=lambda p: p["completed_at"], reverse=True),
+            "next": learn.next_lesson(progress)}
 
 # ─── GOALS ────────────────────────────────────────────────────────
 # Expected yearly return used for "save ₹X a month" estimates, by risk profile.

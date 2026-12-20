@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router"
+import { Link, useNavigate } from "react-router"
 import { WatchlistSection } from "../components/WatchlistSection"
 import { Counter } from "../components/ui/Counter"
 import { Coin3D } from "../components/hero/Coin3D"
@@ -9,6 +9,7 @@ import { useWatchlistPrices } from "../hooks/useWatchlistPrices"
 import { TAX_YEAR_LABEL, inr } from "../lib/format"
 import { indianMarketStatus } from "../lib/market"
 import { MarketSummary } from "../features/market/MarketSummary"
+import { useProgress, useTracks } from "../features/learn/useLearn"
 import styles from "./Home.module.css"
 
 const FEATURES = [
@@ -51,6 +52,34 @@ function Stat({ title, glow, children, visual, foot }) {
 }
 
 // ─── HOME ─────────────────────────────────────────────────────────
+// "Continue where you left off" for the Learn section (hidden if progress can't load).
+function LearnCard() {
+  const progress = useProgress(true)
+  const tracks = useTracks()
+  if (progress.status === "loading") return <div className={`sk ${styles.learnSk}`} />
+  if (progress.status !== "ready") return null
+  const total = tracks.tracks.reduce((n, t) => n + t.lessons.length, 0)
+  const done = Object.keys(progress.items).length
+  const next = progress.next
+  const pct = total ? Math.round((100 * done) / total) : 0
+  return (
+    <div className={`fm-card ${styles.learn}`}>
+      {done > 0
+        ? <Ring pct={pct} size={52} color="var(--a3)" label={`${done} of ${total || "all"} lessons done`}><span className={styles.learnPct}>{pct}%</span></Ring>
+        : <span className={styles.learnIc} aria-hidden="true">📚</span>}
+      <div className={styles.learnText}>
+        <div className={styles.statTitle}>{!next ? "Learn" : done ? "Continue where you left off" : "New: learn the basics"}</div>
+        {next
+          ? <p><b>{next.title}</b> <span className={styles.learnMeta}>· {next.track.title} · {next.minutes} min</span></p>
+          : <p><b>All lessons done. 🎉</b> <span className={styles.learnMeta}>Retake a quiz any time.</span></p>}
+      </div>
+      <Link to={next ? `/learn/${next.id}` : "/learn"} className={`fm-btn ${styles.learnBtn}`}>
+        {!next ? "See lessons" : done ? "Continue" : "Start learning"} →
+      </Link>
+    </div>
+  )
+}
+
 export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInput, chatInputRef }) {
   const navigate = useNavigate()
   const { prices, loading: pricesLoading } = useWatchlistPrices(watchlist)
@@ -137,6 +166,7 @@ export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInpu
             <Counter value={chats.length} />
           </Stat>
         </div>
+        <LearnCard />
       </Reveal>
 
       {/* 3. Market today */}

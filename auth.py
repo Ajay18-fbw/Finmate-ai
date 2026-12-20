@@ -165,6 +165,10 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)
         "name"   : payload["name"],
     }
 
+def get_optional_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
+    """For endpoints that also work logged out: None without a token, 401 for a bad one."""
+    return get_current_user(credentials) if credentials else None
+
 # ─── DB query helper ──────────────────────────────────────────────
 def fetchone(conn, query, params=()):
     """Execute query and return one row as dict."""

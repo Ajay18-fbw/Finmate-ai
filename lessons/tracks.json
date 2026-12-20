@@ -1,0 +1,32 @@
+[
+  {
+    "id": "money-basics",
+    "title": "Money basics",
+    "summary": "Budget, emergency fund and the power of compounding.",
+    "lessons": ["budget", "emergency-fund", "compounding"]
+  },
+  {
+    "id": "investing",
+    "title": "Investing",
+    "summary": "SIPs, mutual funds, index funds and how to think about risk.",
+    "lessons": ["sip", "mutual-funds", "index-funds", "risk"]
+  },
+  {
+    "id": "stock-market",
+    "title": "Stock market",
+    "summary": "What a share is, P/E, market cap and how NSE works.",
+    "lessons": ["shares", "pe-ratio", "market-cap", "how-nse-works"]
+  },
+  {
+    "id": "technical-analysis",
+    "title": "Technical analysis",
+    "summary": "RSI, MACD, moving averages, support and resistance.",
+    "lessons": ["rsi", "macd", "moving-averages", "support-resistance"]
+  },
+  {
+    "id": "tax",
+    "title": "Tax",
+    "summary": "Old vs new regime, 80C, 80D and capital gains.",
+    "lessons": ["tax-regimes", "section-80c", "section-80d", "capital-gains"]
+  }
+]

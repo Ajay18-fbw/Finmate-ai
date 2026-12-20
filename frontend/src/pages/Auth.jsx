@@ -17,7 +17,7 @@ function authError(err) {
 }
 
 // ─── Sign in / Create account ─────────────────────────────────────
-export function AuthScreen({ onAuth }) {
+export function AuthScreen({ onAuth, aside }) {
   const [mode, setMode]       = useState("login")   // "login" | "register"
   const [name, setName]       = useState("")
   const [email, setEmail]     = useState("")
@@ -131,6 +131,8 @@ export function AuthScreen({ onAuth }) {
             )}
           </form>
         </div>
+
+        {aside && <div className={styles.aside}>{aside}</div>}
 
         <div className={styles.trust}>
           <span><span className={market.is_open ? "live-dot" : "live-dot off"} aria-hidden="true" /> {market.is_open ? "NSE open now" : "NSE closed now"}</span>

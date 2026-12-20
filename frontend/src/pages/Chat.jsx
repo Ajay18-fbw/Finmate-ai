@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router"
 import { toast } from "sonner"
-import { AlertCircle, BarChart3, PanelLeft, Pencil, Search, SendHorizontal, SquarePen, Trash2, X } from "lucide-react"
+import { AlertCircle, BarChart3, GraduationCap, PanelLeft, Pencil, Search, SendHorizontal, SquarePen, Trash2, X } from "lucide-react"
 import { ConfirmDialog } from "../components/ui/ConfirmDialog"
 import { FormattedText } from "../features/chat/FormattedText"
 import { RevealText } from "../features/chat/RevealText"
@@ -10,6 +10,12 @@ import { NEW, useNarrow, useToday } from "../features/chat/useChat"
 import styles from "./Chat.module.css"
 
 const GENERAL_CHIPS = ["Am I saving enough for my goals?", "Compare tax regimes for me", "How do I rebalance my portfolio?", "How much emergency fund do I need?", "SIP kaise shuru karein?"]
+const LESSON_CHIPS = ["Explain this in simple words", "Give me another example in ₹", "How does this apply to me?", "Hindi mein samjhao"]
+// "Ask FinMate about this" on a lesson opens /chat with {newChat: true, lesson: {id, title}}.
+const lessonFrom = (state) => {
+  const l = state?.lesson
+  return l && typeof l.id === "string" && typeof l.title === "string" ? { id: l.id, title: l.title } : null
+}
 const cx = (...names) => names.filter(Boolean).join(" ")
 
 // The chat a URL shows: NEW on /chat, the id on /chat/12, null if the address isn't a chat.
@@ -86,10 +92,10 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
   // navigations as transitions, which typing can hold back, and a message must go to the chat
   // the user picked. fresh: opened with "New chat", so /chat doesn't return to the last chat.
   const [seenParam, setSeenParam] = useState(conversationId)
-  const [shown, setShown] = useState(() => ({ param: conversationId, fresh: Boolean(location.state?.newChat) }))
+  const [shown, setShown] = useState(() => ({ param: conversationId, fresh: Boolean(location.state?.newChat), lesson: lessonFrom(location.state) }))
   if (seenParam !== conversationId) {                // the URL changed: back button, palette, a link
     setSeenParam(conversationId)
-    setShown({ param: conversationId, fresh: Boolean(location.state?.newChat) })
+    setShown({ param: conversationId, fresh: Boolean(location.state?.newChat), lesson: lessonFrom(location.state) })
   }
   const show = (id, options = {}) => {
     setShown({ param: id === NEW ? undefined : String(id), fresh: id === NEW })
@@ -97,6 +103,13 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
   }
   const key = chatKey(shown.param)
   const { list, threads, pending, ensureThread, remember, markRevealed, lastOpened } = chat
+  // A chat opened from a lesson sends it along as context until the user removes it.
+  const lesson = key === NEW ? shown.lesson : chat.lessons[key] || null
+  const dropLesson = () => {
+    if (key === NEW) setShown(s => ({ ...s, lesson: null }))
+    else chat.forgetLesson(key)
+    chatInputRef.current?.focus()
+  }
 
   // Going back to /chat (nav, tab bar) returns to the chat last open in this tab, once the list
   // shows it still exists; "New chat" sets fresh so it always starts afresh.
@@ -186,7 +199,7 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
     const text = input.trim()
     if (!text || busy || !ready || key === null) return
     setInput(""); setRows(1)
-    const result = await chat.send(key, text, extraContext)
+    const result = await chat.send(key, text, lesson ? "" : extraContext, lesson)
     if (result?.created && mounted.current && viewRef.current === NEW) show(result.id, { replace: true })
   }
   const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit() } }
@@ -217,7 +230,7 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
     `What's the target price for ${lastStockData.symbol}?`,
     "Where should I put my stop loss?",
   ] : []
-  const chips = [...stockChips, ...GENERAL_CHIPS].slice(0, 5)
+  const chips = lesson ? LESSON_CHIPS : [...stockChips, ...GENERAL_CHIPS].slice(0, 5)
   const pickChip = (q) => { setInput(q); setRows(1); chatInputRef.current?.focus() }
 
   const q = query.trim().toLowerCase()
@@ -294,7 +307,7 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
             <div className={styles.status}><span className="live-dot" aria-hidden="true" /> FinMate AI · Risk: <b>{riskProfile}</b></div>
           </div>
           <div className={styles.headRight}>
-            {lastStockData && (
+            {lastStockData && !lesson && (
               <span className={styles.context} title="Your last analysed stock is shared with FinMate">
                 <BarChart3 size={14} aria-hidden="true" /> Context: <b>{lastStockData.symbol}</b>
               </span>
@@ -330,8 +343,13 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
           {ready && !hasHistory && (
             <div className={styles.intro}>
               <div className={styles.introIll} aria-hidden="true">🤖</div>
-              <h2 className={styles.introTitle}>Ask FinMate anything</h2>
-              <p className={styles.introText}>Stocks, tax, SIPs or your goals, in English, Hindi or Hinglish. Answers use your real salary, goals and risk profile.</p>
+              {lesson ? <>
+                <h2 className={styles.introTitle}>Ask about “{lesson.title}”</h2>
+                <p className={styles.introText}>FinMate has this lesson open. Ask it to explain any part, give another example in ₹, or explain it in Hindi or Hinglish.</p>
+              </> : <>
+                <h2 className={styles.introTitle}>Ask FinMate anything</h2>
+                <p className={styles.introText}>Stocks, tax, SIPs or your goals, in English, Hindi or Hinglish. Answers use your real salary, goals and risk profile.</p>
+              </>}
             </div>
           )}
           {ready && messages.map((m, i) => {
@@ -358,10 +376,19 @@ export function ChatPage({ chat, input, setInput, chatInputRef, lastStockData, e
         </div>
 
         <div className={styles.bottom}>
+          {lesson && (
+            <div className={styles.lessonBar}>
+              <GraduationCap size={14} aria-hidden="true" />
+              <span className={styles.lessonBarText}>Using the lesson <Link to={`/learn/${lesson.id}`} className={styles.contextLink} title="Back to the lesson">{lesson.title}</Link></span>
+              <button type="button" className={styles.contextX} onClick={dropLesson} aria-label={`Stop using the lesson “${lesson.title}” as context`}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <div className={styles.chips}>
             {chips.map((c, i) => (
               <button key={c} type="button" className="chip" onClick={() => pickChip(c)} disabled={!ready}>
-                {i < stockChips.length && <BarChart3 size={13} aria-hidden="true" />}{c}
+                {!lesson && i < stockChips.length && <BarChart3 size={13} aria-hidden="true" />}{c}
               </button>
             ))}
           </div>

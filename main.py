@@ -1,11 +1,11 @@
 from dotenv import load_dotenv
 load_dotenv()  # before importing modules that read the environment
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated, Literal, Optional
-from datetime import date
+from datetime import date, timedelta
 import uuid
 from stock_data import get_stock_data
 from ai_report import generate_report
@@ -15,6 +15,7 @@ from market_utils import get_market_status
 import market_summary
 import conversations
 import learn
+import events_calendar
 from conversations import ai_title, fallback_title, now_iso
 from symbols import resolve_known, pick_search_result, search_local
 from verdict import extract_verdict
@@ -544,6 +545,30 @@ def learn_progress(current_user: dict = Depends(get_current_user)):
     progress = learn.get_progress(current_user["user_id"])
     return {"success": True, "progress": sorted(progress.values(), key=lambda p: p["completed_at"], reverse=True),
             "next": learn.next_lesson(progress)}
+
+# ─── CALENDAR ─────────────────────────────────────────────────────
+# Results, dividends and splits for the user's watchlist and the Nifty 50, plus IPOs.
+DATE_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+def calendar_day(value: str, which: str) -> date:
+    if not DATE_TEXT.fullmatch(value):
+        raise HTTPException(status_code=422, detail=f"The {which} date should look like 2026-12-20.")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{value} is not a real date.")
+
+@app.get("/calendar")
+def get_calendar(start: Optional[str] = Query(None, alias="from"), end: Optional[str] = Query(None, alias="to"),
+                 current_user: dict = Depends(get_current_user)):
+    today = events_calendar.today_ist()
+    first = calendar_day(start, "start") if start else today
+    last = calendar_day(end, "end") if end else first + timedelta(days=30)
+    problem = events_calendar.check_range(first, last, today)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    watchlist = load_user_profile(current_user["user_id"])["watchlist"]
+    return {"success": True, **events_calendar.get_calendar(first, last, watchlist)}
 
 # ─── GOALS ────────────────────────────────────────────────────────
 # Expected yearly return used for "save ₹X a month" estimates, by risk profile.

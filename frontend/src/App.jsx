@@ -18,6 +18,7 @@ import { useTheme } from "./theme/theme"
 
 // Pages other than Home load on first visit, so the first screen downloads less.
 const page = (load, name) => lazy(() => load().then(m => ({ default: m[name] })))
+const CalendarPage = page(() => import("./pages/Calendar"), "CalendarPage")
 const ChatPage     = page(() => import("./pages/Chat"), "ChatPage")
 const ComparePage  = page(() => import("./pages/Compare"), "ComparePage")
 const LearnPage    = page(() => import("./pages/Learn"), "LearnPage")
@@ -350,6 +351,7 @@ export default function App() {
         <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} />} />
         <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} />} />
         <Route path="/news" element={<NewsPage />} />
+        <Route path="/calendar" element={<CalendarPage watchlist={watchlist} />} />
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/learn" element={<LearnPage loggedIn />} />

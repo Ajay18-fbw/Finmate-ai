@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react"
+import { Link } from "react-router"
 import { FileDown, RefreshCw, Search, Star } from "lucide-react"
 import { RsiGauge } from "../components/charts/RsiGauge"
 import { EmptyState } from "../components/ui/EmptyState"
@@ -194,11 +195,11 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
           {/* Technicals */}
           <div className="g3">
             <section className="fm-card" aria-labelledby="rsi-title">
-              <div className={styles.cardHead}><h3 id="rsi-title">RSI (14)</h3></div>
+              <div className={styles.cardHead}><h3 id="rsi-title">RSI (14)</h3><Link to="/learn/rsi" className={styles.learn}>What is RSI?</Link></div>
               <RsiGauge value={d.rsi} />
             </section>
             <section className="fm-card" aria-labelledby="trend-title">
-              <div className={styles.cardHead}><h3 id="trend-title">Trend and momentum</h3></div>
+              <div className={styles.cardHead}><h3 id="trend-title">Trend and momentum</h3><Link to="/learn/macd" className={styles.learn}>What is MACD?</Link></div>
               <dl className={styles.rows}>
                 <Row label="Trend">{d.trend || "—"}</Row>
                 <Row label="MACD" className={d.macd_signal ? (d.macd_signal.includes("Bull") ? "up" : "down") : ""}>
@@ -212,7 +213,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               </dl>
             </section>
             <section className="fm-card" aria-labelledby="levels-title">
-              <div className={styles.cardHead}><h3 id="levels-title">Key levels</h3></div>
+              <div className={styles.cardHead}><h3 id="levels-title">Key levels</h3><Link to="/learn/support-resistance" className={styles.learn} aria-label="What are support and resistance?">What are these?</Link></div>
               <LevelBar support={d.support} resistance={d.resistance} price={d.current_price} cur={cur} />
               <dl className={styles.rows}>
                 <Row label="Support">{fmt(d.support)}</Row>
@@ -225,7 +226,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
 
           {/* Fundamentals */}
           <section className="fm-card" aria-labelledby="fund-title">
-            <div className={styles.cardHead}><h3 id="fund-title">Fundamentals</h3></div>
+            <div className={styles.cardHead}><h3 id="fund-title">Fundamentals</h3><Link to="/learn/pe-ratio" className={styles.learn}>What is P/E?</Link></div>
             <dl className={styles.fund}>
               <Stat label="P/E ratio">{fmt(d.pe_ratio)}</Stat>
               <Stat label="EPS">{fmt(d.eps)}</Stat>

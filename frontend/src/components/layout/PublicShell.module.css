@@ -1,0 +1,30 @@
+.shell { min-height: 100vh; }
+.skip {
+  position: fixed; left: 12px; top: -80px; z-index: 2000;
+  padding: 10px 14px; border-radius: 10px;
+  background: var(--bg2); color: var(--text); border: 1px solid var(--accent);
+  font-size: 14px; font-weight: 600; text-decoration: none;
+}
+.skip:focus { top: 12px; }
+.bar {
+  position: sticky; top: 0; z-index: 300;
+  height: var(--topbar-h); display: flex; align-items: center; gap: 10px; padding: 0 20px;
+  background: var(--nav-bg); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--glass-b);
+}
+.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); }
+.mark {
+  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--grad); color: var(--on-grad); font-weight: 800; font-size: 16px; box-shadow: 0 6px 18px -6px var(--a2);
+}
+.word { font-weight: 800; font-size: 17px; letter-spacing: -0.02em; }
+.section {
+  font-size: 12px; font-weight: 600; color: var(--sub); padding: 3px 9px; border-radius: 999px;
+  background: var(--glass); border: 1px solid var(--glass-b);
+}
+.spacer { flex: 1; }
+.signIn { padding: 9px 18px; }
+@media (max-width: 420px) {
+  .bar { padding: 0 14px; }
+  .word { display: none; }
+}

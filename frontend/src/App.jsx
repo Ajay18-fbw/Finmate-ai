@@ -1,10 +1,11 @@
 import { Suspense, lazy, useState, useEffect, useRef } from "react"
 import axios from "axios"
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router"
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router"
 import { Toaster, toast } from "sonner"
 import { Moon, Sun } from "lucide-react"
 import { AppShell } from "./components/layout/AppShell"
 import { CommandPalette } from "./components/layout/CommandPalette"
+import { PublicShell } from "./components/layout/PublicShell"
 import { buildStockContext } from "./features/chat/chatUtils"
 import { useChat } from "./features/chat/useChat"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
@@ -19,6 +20,8 @@ import { useTheme } from "./theme/theme"
 const page = (load, name) => lazy(() => load().then(m => ({ default: m[name] })))
 const ChatPage     = page(() => import("./pages/Chat"), "ChatPage")
 const ComparePage  = page(() => import("./pages/Compare"), "ComparePage")
+const LearnPage    = page(() => import("./pages/Learn"), "LearnPage")
+const LessonPage   = page(() => import("./pages/Learn"), "LessonPage")
 const NewsPage     = page(() => import("./pages/News"), "NewsPage")
 const ProfilePage  = page(() => import("./pages/Profile"), "ProfilePage")
 const ScreenerPage = page(() => import("./pages/Screener"), "ScreenerPage")
@@ -50,6 +53,12 @@ function StockRoute({ analyzeStock, stockData, children }) {
     if (!shown.includes(wanted)) analyzeStock(symbol)
   }, [symbol, stockData, analyzeStock])
   return children
+}
+
+// /learn/:lessonId: a fresh page (quiz answers and all) for each lesson.
+function LessonRoute(props) {
+  const { lessonId } = useParams()
+  return <LessonPage key={lessonId} lessonId={lessonId} {...props} />
 }
 
 // ─── ROOT APP ─────────────────────────────────────────────────────
@@ -99,6 +108,11 @@ export default function App() {
   // Nav: the page comes from the URL
   const navigate = useNavigate()
   const location = useLocation()
+  // Lessons work logged out; "Sign in" there shows the sign-in form on the same address,
+  // so signing in lands back on the lesson.
+  const onLearn = /^\/learn(\/|$)/.test(location.pathname)
+  const [signingIn, setSigningIn] = useState(false)
+  const signIn = () => { setSigningIn(true); window.scrollTo(0, 0) }
   const pathRef = useRef(location.pathname)
   useEffect(() => { pathRef.current = location.pathname }, [location.pathname])
 
@@ -274,7 +288,23 @@ export default function App() {
     )
   }
 
-  // Not logged in — show auth screen
+  // Not logged in: lessons are open to everyone, everything else needs an account
+  if (!authUser && onLearn && !signingIn) {
+    return (
+      <>
+        {backdrop}
+        <PublicShell theme={theme} onToggleTheme={toggleTheme} onSignIn={signIn}>
+          <Suspense fallback={<PageSkeleton />}>
+            <Routes>
+              <Route path="/learn" element={<LearnPage loggedIn={false} onSignIn={signIn} />} />
+              <Route path="/learn/:lessonId" element={<LessonRoute loggedIn={false} onSignIn={signIn} />} />
+            </Routes>
+          </Suspense>
+        </PublicShell>
+        {toaster}
+      </>
+    )
+  }
   if (!authUser) {
     return (
       <div style={{ minHeight: "100vh" }}>
@@ -284,7 +314,9 @@ export default function App() {
           style={{ position: "fixed", top: 16, right: 16, zIndex: 20 }}>
           {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
         </button>
-        <AuthScreen onAuth={handleAuth} />
+        <AuthScreen onAuth={handleAuth} aside={onLearn
+          ? <button type="button" className="btn-ghost" onClick={() => setSigningIn(false)}>← Back to the lessons</button>
+          : <Link to="/learn" className="btn-ghost">📚 Browse free lessons, no account needed</Link>} />
         {toaster}
       </div>
     )
@@ -320,6 +352,8 @@ export default function App() {
         <Route path="/news" element={<NewsPage />} />
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/screener" element={<ScreenerPage />} />
+        <Route path="/learn" element={<LearnPage loggedIn />} />
+        <Route path="/learn/:lessonId" element={<LessonRoute loggedIn />} />
         <Route path="/profile" element={(profile
         ? <ProfilePage key={profileKey} authUser={authUser} profile={profile} onSaveProfile={updateProfile} onGoalsChange={setGoals} onRerunSetup={() => setShowSetup(true)} chatCount={chat.list.items.length} watchlist={watchlist} />
         : <PageSkeleton />)} />

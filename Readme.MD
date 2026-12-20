@@ -180,6 +180,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 | ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices | ✅ Live |
 | 🧾 Tax Calculator | Old vs new regime for salaried individuals, tax year 2026-27 rules (standard deduction, 87A rebate with marginal relief, surcharge, cess) | ✅ Live |
 | 📈 SIP Planner | SIP returns and "how much per month for my target" | ✅ Live |
+| 📚 Learn | 19 short lessons in 5 tracks (money basics, investing, stock market, technical analysis, tax), each with a ₹ example and a quiz. Open without an account; progress saves when signed in. "Ask FinMate about this" opens the chat with the lesson as context | ✅ Live |
 | 🔑 Accounts | Email + password sign-up, JWT sessions, change password | ✅ Live (password reset by email: planned) |
 | 📊 Portfolio, mutual fund data, health score | | 📋 Planned |
 
@@ -220,6 +221,8 @@ Finmate-ai/
 ├── market_utils.py      # Market open/closed status
 ├── tax_calculator.py    # Old vs new regime, rules per tax year
 ├── sip_calculator.py    # SIP and goal calculations
+├── learn.py             # Learn section: reads lessons/, scores quizzes, saves progress
+├── lessons/             # Lesson content: tracks.json + one Markdown file per lesson
 ├── tests/               # Unit tests + offline API tests
 ├── requirements.txt     # Pinned backend dependencies
 ├── requirements-dev.txt # + test client
@@ -286,6 +289,15 @@ python -m unittest discover -s tests -t .
 ```
 
 The API tests run offline: market data and the AI are replaced with fakes.
+
+### Editing lessons
+
+Lessons live in `lessons/` and need no code changes:
+
+- `lessons/tracks.json` lists the tracks in order, and the lesson ids in each.
+- Each lesson is `lessons/<id>.md`: a header (`title`, `summary`, `minutes`), the reading, an `## Example` section, then a `## Quiz` with 3 to 5 questions. Mark the right option with `- [x]` and put the explanation on a line starting with `>`. The full format is at the top of `learn.py`.
+
+The server picks up edits without a restart. A file that breaks the format is skipped and logged, and the tests check every lesson file.
 
 ### Deployment
 

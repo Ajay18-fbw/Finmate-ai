@@ -1,4 +1,4 @@
-import { ChartCandlestick, House, MessageSquare, Newspaper, PiggyBank, Receipt, Scale, ScanSearch, UserRound } from "lucide-react"
+import { ChartCandlestick, GraduationCap, House, MessageSquare, Newspaper, PiggyBank, Receipt, Scale, ScanSearch, UserRound } from "lucide-react"
 
 // One list of pages for the desktop rail, the mobile tab bar / Tools sheet and the
 // command palette. `keywords` help the palette find a page by other words.
@@ -11,6 +11,7 @@ export const NAV = [
   { to: "/compare",  label: "Compare",  icon: Scale,            keywords: "versus vs two stocks" },
   { to: "/tax",      label: "Tax",      icon: Receipt,          keywords: "income tax regime 80c calculator" },
   { to: "/sip",      label: "SIP",      icon: PiggyBank,        keywords: "mutual fund invest calculator goal" },
+  { to: "/learn",    label: "Learn",    icon: GraduationCap,    keywords: "lessons course basics quiz rsi macd tax beginner" },
 ]
 
 export const PROFILE = { to: "/profile", label: "Profile", icon: UserRound, keywords: "account settings goals watchlist salary" }

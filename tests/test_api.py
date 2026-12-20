@@ -65,7 +65,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -552,6 +552,239 @@ class ConversationApiTest(ApiTestCase):
         for effect in ({"side_effect": RuntimeError("down")}, {"return_value": ai_reply("")}):
             with mock.patch.object(main.client.chat.completions, "create", **effect):
                 self.assertEqual(c.ai_title("Mujhe tax bachana hai is saal"), "Mujhe tax bachana hai is saal")
+
+
+VALID_LESSON = """---
+title: Test lesson
+summary: A lesson for tests.
+minutes: 3
+---
+Some reading.
+
+## Example
+Spend ₹100.
+
+## Quiz
+
+### First?
+- [x] Yes
+- [ ] No
+> Because.
+
+### Second?
+- [ ] A
+- [x] B
+- [ ] C
+> B it is.
+
+### Third?
+- [ ] Up
+- [x] Down
+> Down.
+"""
+
+
+class LessonContentTest(unittest.TestCase):
+    """The lesson files in lessons/ and the parser that reads them."""
+    def test_every_lesson_file_is_valid(self):
+        learn = main.learn
+        cat = learn.load_catalog(learn.LESSONS_DIR)
+        self.assertEqual(cat["problems"], [])
+        self.assertEqual([t["id"] for t in cat["tracks"]],
+                         ["money-basics", "investing", "stock-market", "technical-analysis", "tax"])
+        self.assertTrue(all(t["lessons"] for t in cat["tracks"]))
+        on_disk = {f[:-3] for f in os.listdir(learn.LESSONS_DIR) if f.endswith(".md")}
+        self.assertEqual(on_disk, set(cat["lessons"]))                # no file left out of tracks.json
+        for lesson in cat["lessons"].values():
+            self.assertIn("₹", lesson["example"], lesson["id"])
+            self.assertTrue(3 <= len(lesson["quiz"]) <= 5, lesson["id"])
+
+    def test_parser_reads_a_lesson(self):
+        lesson = main.learn.parse_lesson(VALID_LESSON.replace("\n", "\r\n"))
+        self.assertEqual((lesson["title"], lesson["minutes"], lesson["reading"], lesson["example"]),
+                         ("Test lesson", 3, "Some reading.", "Spend ₹100."))
+        self.assertEqual([q["answer"] for q in lesson["quiz"]], [0, 1, 1])
+        self.assertEqual(lesson["quiz"][1], {"question": "Second?", "options": ["A", "B", "C"], "answer": 1, "explanation": "B it is."})
+
+    def test_parser_rejects_broken_lessons(self):
+        LessonError = main.learn.LessonError
+        broken = {
+            "no header": VALID_LESSON.split("---\n", 2)[2],
+            "missing summary": VALID_LESSON.replace("summary: A lesson for tests.\n", ""),
+            "bad minutes": VALID_LESSON.replace("minutes: 3", "minutes: soon"),
+            "no example": VALID_LESSON.replace("## Example\nSpend ₹100.\n", ""),
+            "two answers": VALID_LESSON.replace("- [ ] No", "- [x] No"),
+            "no answer": VALID_LESSON.replace("- [x] Yes", "- [ ] Yes"),
+            "no explanation": VALID_LESSON.replace("> Because.\n", ""),
+            "one option": VALID_LESSON.replace("- [x] Yes\n- [ ] No\n", "- [x] Yes\n"),
+            "too few questions": VALID_LESSON.split("### Third?")[0],
+            "stray text": VALID_LESSON.replace("- [ ] Up", "Up"),
+        }
+        for name, text in broken.items():
+            with self.subTest(name), self.assertRaises(LessonError):
+                main.learn.parse_lesson(text)
+
+    def test_a_broken_file_is_skipped_and_edits_apply_without_restart(self):
+        learn = main.learn
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(learn, "LESSONS_DIR", __import__("pathlib").Path(tmp)), \
+                mock.patch.dict(learn._cache, {"signature": None, "catalog": None}):
+            with open(os.path.join(tmp, "tracks.json"), "w", encoding="utf-8") as f:
+                f.write('[{"id": "t", "title": "T", "lessons": ["good", "bad", "missing", "Bad Id"]}]')
+            with open(os.path.join(tmp, "good.md"), "w", encoding="utf-8") as f:
+                f.write(VALID_LESSON)
+            with open(os.path.join(tmp, "bad.md"), "w", encoding="utf-8") as f:
+                f.write(VALID_LESSON.replace("## Quiz", "## Questions"))
+            cat = learn.catalog()
+            self.assertEqual(list(cat["lessons"]), ["good"])
+            self.assertEqual(len(cat["problems"]), 3)
+            with open(os.path.join(tmp, "good.md"), "w", encoding="utf-8") as f:
+                f.write(VALID_LESSON.replace("title: Test lesson", "title: Edited lesson") + "\n")
+            self.assertEqual(learn.catalog()["lessons"]["good"]["title"], "Edited lesson")
+
+
+class LearnApiTest(ApiTestCase):
+    """Lessons are public; quizzes score for everyone but save progress only when logged in."""
+    def setUp(self):
+        super().setUp()
+        self.h = self.login(f"l{id(self)}@example.com")
+        self.other = self.login(f"m{id(self)}@example.com")
+        self.rows_before = self.saved_rows()             # the test database is shared by every test
+
+    def login(self, email):
+        return {"Authorization": f"Bearer {self.register(email)['token']}"}
+
+    def answers(self, lesson_id, wrong=0):
+        """The right answers, with the first `wrong` of them changed to a wrong option."""
+        quiz = main.learn.get_lesson(lesson_id)["quiz"]
+        return [(q["answer"] + 1) % len(q["options"]) if i < wrong else q["answer"] for i, q in enumerate(quiz)]
+
+    def quiz(self, lesson_id, answers, h=None):
+        return self.client.post(f"/learn/lessons/{lesson_id}/quiz", headers=h or {}, json={"answers": answers})
+
+    def progress(self, h=None):
+        r = self.client.get("/learn/progress", headers=h or self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def saved_rows(self):
+        conn = main.learn.get_db()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM lesson_progress").fetchone()[0]
+        finally:
+            conn.close()
+
+    def new_rows(self):
+        return self.saved_rows() - self.rows_before
+
+    def test_tracks_and_lessons_are_public_and_hide_answers(self):
+        tracks = self.client.get("/learn/tracks").json()["tracks"]
+        self.assertEqual([t["title"] for t in tracks], ["Money basics", "Investing", "Stock market", "Technical analysis", "Tax"])
+        self.assertEqual(set(tracks[0]["lessons"][0]), {"id", "title", "summary", "minutes"})
+        r = self.client.get("/learn/lessons/budget")
+        self.assertEqual(r.status_code, 200, r.text)
+        lesson = r.json()["lesson"]
+        self.assertEqual((lesson["track"]["id"], lesson["position"], lesson["count"]), ("money-basics", 1, 3))
+        self.assertIsNone(lesson["prev"])
+        self.assertEqual(lesson["next"]["id"], "emergency-fund")
+        self.assertIn("₹", lesson["example"])
+        self.assertTrue(all(set(q) == {"question", "options"} for q in lesson["quiz"]))
+        last = self.client.get("/learn/lessons/compounding").json()["lesson"]
+        self.assertEqual(last["next"]["id"], "sip")                          # next runs across tracks
+
+    def test_unknown_lesson_is_404(self):
+        for path in ("/learn/lessons/nope", "/learn/lessons/Budget", "/learn/lessons/budget.md"):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 404, path)
+            self.assertEqual(r.json()["detail"], main.LESSON_NOT_FOUND)
+        self.assertEqual(self.client.get("/learn/lessons/..%2Fmain").status_code, 404)
+        self.assertEqual(self.quiz("nope", [0, 0, 0], self.h).status_code, 404)
+
+    def test_quiz_scores_correctly_when_logged_out_and_saves_nothing(self):
+        right = self.quiz("rsi", self.answers("rsi")).json()
+        total = len(main.learn.get_lesson("rsi")["quiz"])
+        self.assertEqual((right["score"], right["total"], right["percent"], right["saved"]), (total, total, 100, False))
+        self.assertIsNone(right["progress"])
+        self.assertTrue(all(r["correct"] and r["explanation"] for r in right["results"]))
+        one_wrong = self.quiz("rsi", self.answers("rsi", wrong=1)).json()
+        self.assertEqual(one_wrong["score"], total - 1)
+        self.assertFalse(one_wrong["results"][0]["correct"])
+        self.assertEqual(one_wrong["results"][0]["answer"], main.learn.get_lesson("rsi")["quiz"][0]["answer"])
+        self.assertEqual(self.new_rows(), 0)
+
+    def test_progress_saves_the_best_score(self):
+        first = self.quiz("budget", self.answers("budget", wrong=2), self.h).json()
+        self.assertEqual((first["saved"], first["percent"], first["progress"]["quiz_score"]), (True, 50, 50))
+        got = self.progress()
+        self.assertEqual([(p["lesson_id"], p["quiz_score"]) for p in got["progress"]], [("budget", 50)])
+        self.assertTrue(got["progress"][0]["completed_at"].endswith("Z"))
+        self.assertEqual(got["next"]["id"], "emergency-fund")
+        self.quiz("budget", self.answers("budget"), self.h)
+        worse = self.quiz("budget", self.answers("budget", wrong=4), self.h).json()
+        self.assertEqual((worse["percent"], worse["progress"]["quiz_score"]), (0, 100))   # best score kept
+        self.assertGreater(worse["progress"]["completed_at"], got["progress"][0]["completed_at"])
+        self.assertEqual(self.new_rows(), 1)
+
+    def test_progress_is_private_and_needs_login(self):
+        self.quiz("sip", self.answers("sip"), self.h)
+        theirs = self.progress(self.other)
+        self.assertEqual(theirs["progress"], [])
+        self.assertEqual(theirs["next"]["id"], "budget")                   # nothing done: start at the start
+        self.assertEqual(self.client.get("/learn/progress").status_code, 401)
+        bad = {"Authorization": "Bearer not-a-real-token"}
+        self.assertEqual(self.client.get("/learn/progress", headers=bad).status_code, 401)
+        self.assertEqual(self.quiz("sip", self.answers("sip"), bad).status_code, 401)   # a bad token is not "logged out"
+
+    def test_continue_where_you_left_off(self):
+        self.quiz("compounding", self.answers("compounding"), self.h)
+        self.assertEqual(self.progress()["next"]["id"], "sip")               # after the latest, across tracks
+        self.quiz("capital-gains", self.answers("capital-gains"), self.h)
+        self.assertEqual(self.progress()["next"]["id"], "budget")            # the very last: first one not done
+        for lesson_id in main.learn.catalog()["order"]:
+            self.quiz(lesson_id, self.answers(lesson_id), self.h)
+        done = self.progress()
+        self.assertIsNone(done["next"])
+        self.assertEqual(len(done["progress"]), len(main.learn.catalog()["order"]))
+
+    def test_quiz_rejects_bad_answers(self):
+        n = len(main.learn.get_lesson("macd")["quiz"])
+        cases = {
+            "too few": [0] * (n - 1),
+            "too many": [0] * (n + 1),
+            "out of range": [9] + [0] * (n - 1),
+            "negative": [-1] + [0] * (n - 1),
+        }
+        for name, answers in cases.items():
+            with self.subTest(name):
+                r = self.quiz("macd", answers, self.h)
+                self.assertEqual(r.status_code, 422)
+                self.assertIsInstance(r.json()["detail"], str)
+        self.assertEqual(self.quiz("macd", ["a"] * n, self.h).status_code, 422)
+        self.assertEqual(self.client.post("/learn/lessons/macd/quiz", json={}).status_code, 422)
+        self.assertEqual(self.new_rows(), 0)
+
+    def test_chat_can_use_a_lesson_as_context(self):
+        titles = mock.patch.object(main, "ai_title", return_value="RSI chat")
+        ai = mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("Answer."))
+        titles.start(); create = ai.start()
+        self.addCleanup(titles.stop); self.addCleanup(ai.stop)
+        r = self.client.post("/chat", headers=self.h, json={"message": "Explain this simply", "lesson_id": "rsi"})
+        self.assertEqual(r.status_code, 200, r.text)
+        prompt = lambda: next(m["content"] for m in create.call_args.kwargs["messages"] if "You are FinMate AI" in m["content"])
+        system = prompt()
+        self.assertIn("LESSON THE USER IS STUDYING", system)
+        self.assertIn("Lesson: What is RSI?", system)
+        self.assertIn("RS = ₹6 ÷ ₹3", system)
+        create.reset_mock()
+        plain = self.client.post("/chat", headers=self.h, json={"message": "Hi"})
+        self.assertNotIn("LESSON THE USER IS STUDYING", prompt())
+        self.assertEqual(plain.status_code, 200)
+        create.reset_mock()
+        missing = self.client.post("/chat", headers=self.h, json={"message": "Hi", "lesson_id": "nope"})
+        self.assertEqual((missing.status_code, missing.json()["detail"]), (404, main.LESSON_NOT_FOUND))
+        create.assert_not_called()
+        self.assertEqual(self.client.post("/chat", headers=self.h, json={"message": "Hi", "lesson_id": "x" * 65}).status_code, 422)
+        self.assertEqual(self.client.post("/chat", json={"message": "Hi", "lesson_id": "rsi"}).status_code, 401)
 
 
 class NoAiKeyTest(ApiTestCase):

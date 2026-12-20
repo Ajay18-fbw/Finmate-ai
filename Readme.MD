@@ -177,7 +177,8 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 | 🎯 Goals | Add, edit and track goals; shows progress and the monthly saving each needs | ✅ Live |
 | 📊 Stock Analysis | Stocks, indices, crypto, forex, commodities → technical indicators + AI Buy/Hold/Sell report, with market open/closed status | ✅ Live |
 | 🔍 Screener · ⚖️ Compare · 📰 News | Filter by RSI/P/E/trend, compare two assets, market news | ✅ Live |
-| ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices | ✅ Live |
+| ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices and each stock's next results or dividend date | ✅ Live |
+| 📅 Calendar | Results dates, dividends and splits for your watchlist and the Nifty 50 (Yahoo Finance), plus IPO dates. Month and list views, filters, and "Upcoming this week" on Home | ✅ Live |
 | 🧾 Tax Calculator | Old vs new regime for salaried individuals, tax year 2026-27 rules (standard deduction, 87A rebate with marginal relief, surcharge, cess) | ✅ Live |
 | 📈 SIP Planner | SIP returns and "how much per month for my target" | ✅ Live |
 | 📚 Learn | 19 short lessons in 5 tracks (money basics, investing, stock market, technical analysis, tax), each with a ₹ example and a quiz. Open without an account; progress saves when signed in. "Ask FinMate about this" opens the chat with the lesson as context | ✅ Live |
@@ -222,6 +223,8 @@ Finmate-ai/
 ├── tax_calculator.py    # Old vs new regime, rules per tax year
 ├── sip_calculator.py    # SIP and goal calculations
 ├── learn.py             # Learn section: reads lessons/, scores quizzes, saves progress
+├── events_calendar.py   # Calendar: Yahoo results/dividend/split dates + ipos.json
+├── ipos.json            # IPO dates for the calendar, kept up to date by hand
 ├── lessons/             # Lesson content: tracks.json + one Markdown file per lesson
 ├── tests/               # Unit tests + offline API tests
 ├── requirements.txt     # Pinned backend dependencies
@@ -298,6 +301,21 @@ Lessons live in `lessons/` and need no code changes:
 - Each lesson is `lessons/<id>.md`: a header (`title`, `summary`, `minutes`), the reading, an `## Example` section, then a `## Quiz` with 3 to 5 questions. Mark the right option with `- [x]` and put the explanation on a line starting with `>`. The full format is at the top of `learn.py`.
 
 The server picks up edits without a restart. A file that breaks the format is skipped and logged, and the tests check every lesson file.
+
+### Updating IPO dates
+
+Yahoo Finance has no IPO data, and FinMate never scrapes NSE or BSE, so the calendar's IPOs come from `ipos.json`, kept up to date by hand. Copy the details from the company's offer document (RHP) or the exchange's public issue notice:
+
+```json
+{"updated": "2026-12-20",
+ "ipos": [{"name": "Example Ltd", "open": "2026-12-22", "close": "2026-12-24",
+           "allotment": "2026-12-26", "listing": "2026-12-29",
+           "price_band": [134, 142], "lot_size": 105, "issue_size_cr": 400,
+           "board": "Mainboard", "exchanges": ["NSE", "BSE"],
+           "symbol": "EXAMPLE.NS", "source": "https://..."}]}
+```
+
+Only `name`, `open` and `close` are required; leave out anything not announced yet. Add `symbol` once the stock lists, so "Analyse" works for it. The server picks up edits without a restart. An entry with a mistake is skipped and logged, and a missing file just shows no IPOs. Remove old IPOs now and then: anything more than a year old never shows.
 
 ### Deployment
 

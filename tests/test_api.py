@@ -4,14 +4,17 @@ yfinance and stock_data are replaced with small fakes (no Yahoo calls, and no
 pandas needed), the Groq calls are patched, and the SQLite database lives in a
 temporary folder. Skipped when the backend packages are not installed.
 """
+import json
 import logging
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 try:
@@ -65,7 +68,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn", "events_calendar"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -785,6 +788,252 @@ class LearnApiTest(ApiTestCase):
         create.assert_not_called()
         self.assertEqual(self.client.post("/chat", headers=self.h, json={"message": "Hi", "lesson_id": "x" * 65}).status_code, 422)
         self.assertEqual(self.client.post("/chat", json={"message": "Hi", "lesson_id": "rsi"}).status_code, 401)
+
+
+NO_EVENTS = {"calendar": {}, "dividends": [], "splits": []}
+CAL_RAW = {      # fetch_symbol() results, as Yahoo would give them
+    "RELIANCE.NS": {"calendar": {"earnings": ["2027-01-15"], "ex_dividend": "2026-06-05", "dividend_paid": None,
+                                 "eps_avg": 18.0, "eps_low": 17.2, "eps_high": 19.1},
+                    "dividends": [("2025-08-14", 5.5), ("2026-06-05", 6.0)], "splits": []},
+    "TCS.NS": {"calendar": {"earnings": ["2027-01-09", "2027-01-13"], "ex_dividend": "2027-01-20",
+                            "dividend_paid": "2027-02-05", "eps_avg": None},
+               "dividends": [("2026-10-14", 12.0)], "splits": []},
+    "TECHM.NS": {"calendar": {}, "dividends": [], "splits": [("2026-12-10", 2.0)]},
+    "IRCTC.NS": {"calendar": {"earnings": ["2027-01-05"]}, "dividends": [("2026-12-15", 4.0)], "splits": [("2026-12-15", 1.5)]},
+}
+IPO_FILE = {"updated": "2026-12-19", "ipos": [
+    {"name": "Alpha Pumps", "open": "2026-12-22", "close": "2026-12-24", "listing": "2026-12-29",
+     "price_band": [134, 142], "lot_size": 105, "exchanges": ["NSE", "BSE"], "source": "https://example.com/alpha"},
+    {"name": "Broken Dates", "open": "2026-12-24", "close": "2026-12-22"},
+    {"name": "Typo Field", "open": "2027-01-04", "close": "2027-01-06", "lotsize": 50},
+    {"name": "Gamma Steel", "board": "SME", "open": "2026-12-28", "close": "2026-12-30"},
+]}
+
+
+class CalendarParsingTest(unittest.TestCase):
+    """The pieces that turn Yahoo's data and ipos.json into events."""
+    def setUp(self):
+        self.ec = main.events_calendar
+
+    def test_words_and_amounts(self):
+        ec = self.ec
+        self.assertEqual([ec.ratio_text(x) for x in (2.0, 1.5, 0.5, 0.2, 10.0)], ["2-for-1", "3-for-2", "1-for-2", "1-for-5", "10-for-1"])
+        self.assertEqual([ec.money(6.0, "INR"), ec.money(5.5, "INR"), ec.money(12.25, "USD"), ec.money(1234.5, "INR"), ec.money(3, None)],
+                         ["₹6", "₹5.5", "$12.25", "₹1,234.5", "3"])
+        for s in ("RELIANCE.NS", "BAJAJ-AUTO.NS", "M&M.NS", "TCS.BO", "AAPL"):
+            self.assertTrue(ec.has_events(s), s)
+        for s in ("^NSEI", "INR=X", "GC=F", "BTC-USD", "ETH-INR", "", "reliance.ns"):
+            self.assertFalse(ec.has_events(s), s)
+
+    def test_plain_calendar_reads_yahoos_shapes(self):
+        from datetime import datetime
+        cal = self.ec.plain_calendar({"Earnings Date": [date(2027, 1, 13), datetime(2027, 1, 9, 10, 30)],
+                                      "Ex-Dividend Date": date(2026, 6, 5), "Earnings Average": 18.5,
+                                      "Earnings Low": float("nan"), "Earnings High": True, "Revenue Average": 5})
+        self.assertEqual(cal, {"earnings": ["2027-01-09", "2027-01-13"], "ex_dividend": "2026-06-05", "dividend_paid": None,
+                               "eps_avg": 18.5, "eps_low": None, "eps_high": None})
+        self.assertEqual(self.ec.plain_calendar({"Earnings Date": date(2027, 2, 1)})["earnings"], ["2027-02-01"])
+        self.assertEqual(self.ec.plain_calendar({})["earnings"], [])
+
+    def test_broken_ipo_entries_are_rejected(self):
+        good = {"name": "Alpha", "open": "2026-12-22", "close": "2026-12-24"}
+        self.assertEqual(self.ec.parse_ipo(good)["id"], "alpha")
+        cases = [
+            ("should be an object", ["Alpha"]),
+            ('"name" is missing', {**good, "name": " "}),
+            ('"open" should be a date', {**good, "open": "22-12-2026"}),
+            ('"close" is not a real date', {**good, "close": "2026-02-30"}),
+            ('"close" is before "open"', {**good, "close": "2026-12-21"}),
+            ('"listing" is before "close"', {**good, "listing": "2026-12-23"}),
+            ('"allotment" should fall between', {**good, "allotment": "2026-12-30", "listing": "2026-12-29"}),
+            ('"price_band" should be [low, high]', {**good, "price_band": [100]}),
+            ('"price_band" low is above high', {**good, "price_band": [150, 140]}),
+            ('"price_band" should be a positive number', {**good, "price_band": ["100", 140]}),
+            ('"lot_size" should be a positive whole number', {**good, "lot_size": 10.5}),
+            ('"board" should be', {**good, "board": "Main"}),
+            ('"exchanges" should list', {**good, "exchanges": ["NYSE"]}),
+            ('"symbol" should look like', {**good, "symbol": "ALPHA"}),
+            ('"source" should be an https:// link', {**good, "source": "http://example.com"}),
+            ('unknown field "lotsize"', {**good, "lotsize": 50}),
+        ]
+        for message, raw in cases:
+            with self.subTest(message):
+                with self.assertRaises(ValueError) as cm:
+                    self.ec.parse_ipo(raw)
+                self.assertIn(message, str(cm.exception))
+
+
+class CalendarApiTest(ApiTestCase):
+    """GET /calendar: needs a login, checks its dates, shows only the caller's watchlist,
+    caches Yahoo per day, and still answers when Yahoo or the IPO file fails."""
+    TODAY = date(2026, 12, 20)
+    RANGE = "/calendar?from=2026-12-01&to=2027-01-31"
+
+    def setUp(self):
+        super().setUp()
+        self.ec = main.events_calendar
+        self.reset()
+        self.addCleanup(self.reset)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ipo_path = Path(tmp.name) / "ipos.json"
+        self.write_ipos(IPO_FILE)
+        self.today = self.patch("today_ist", return_value=self.TODAY)
+        self.fetch = self.patch("fetch_symbol", side_effect=lambda s: CAL_RAW.get(s, NO_EVENTS))
+        self.patch("IPOS_FILE", self.ipo_path)
+        self.h = self.login(f"c{id(self)}@example.com")
+        self.other = self.login(f"d{id(self)}@example.com")
+        r = self.client.put("/watchlist", headers=self.h, json={"watchlist": [
+            {"symbol": "IRCTC.NS", "name": "IRCTC"}, {"symbol": "BTC-USD", "name": "Bitcoin"},
+            {"symbol": "RELIANCE.NS", "name": "Reliance"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def patch(self, name, new=mock.DEFAULT, **kw):
+        """Patch events_calendar.<name> for this test only (patch.stopall would also undo setUpModule's fakes)."""
+        p = mock.patch.object(self.ec, name, new, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def reset(self):
+        with self.ec._lock:
+            self.ec._cache.clear(); self.ec._inflight.clear()
+            self.ec._ipo_cache.update(sig=None, data=None)
+
+    def login(self, email):
+        return {"Authorization": f"Bearer {self.register(email)['token']}"}
+
+    def write_ipos(self, data):
+        self.ipo_path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+    def get(self, url=None, h=None):
+        r = self.client.get(url or self.RANGE, headers=h or self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    @staticmethod
+    def brief(events):
+        return [(e["date"], e["type"], e["symbol"] or e["name"]) for e in events]
+
+    def test_watchlist_nifty_and_ipo_events_in_date_order(self):
+        j = self.get()
+        self.assertEqual(self.brief(j["events"]), [
+            ("2026-12-10", "split", "TECHM.NS"),
+            ("2026-12-15", "dividend", "IRCTC.NS"), ("2026-12-15", "split", "IRCTC.NS"),
+            ("2026-12-22", "ipo", "Alpha Pumps"), ("2026-12-24", "ipo", "Alpha Pumps"),
+            ("2026-12-28", "ipo", "Gamma Steel"), ("2026-12-29", "ipo", "Alpha Pumps"), ("2026-12-30", "ipo", "Gamma Steel"),
+            ("2027-01-05", "results", "IRCTC.NS"), ("2027-01-09", "results", "TCS.NS"),
+            ("2027-01-15", "results", "RELIANCE.NS"), ("2027-01-20", "dividend", "TCS.NS"),
+        ])
+        ev = {e["id"]: e for e in j["events"]}
+        self.assertEqual([e["symbol"] for e in j["events"] if e["watchlist"]], ["IRCTC.NS", "IRCTC.NS", "IRCTC.NS", "RELIANCE.NS"])
+        self.assertEqual(j["watchlist"], ["IRCTC.NS", "RELIANCE.NS"])              # crypto has no events: skipped
+        self.assertNotIn(mock.call("BTC-USD"), self.fetch.call_args_list)
+        self.assertIn(mock.call("IRCTC.NS"), self.fetch.call_args_list)
+        irctc = ev["IRCTC.NS:dividend:2026-12-15"]
+        self.assertEqual((irctc["name"], irctc["title"], irctc["details"]), ("IRCTC", "Dividend ₹4 a share", {"amount": 4.0, "currency": "INR"}))
+        self.assertEqual(ev["IRCTC.NS:split:2026-12-15"]["title"], "Split or bonus, 3-for-2")
+        rel = ev["RELIANCE.NS:results:2027-01-15"]
+        self.assertEqual((rel["name"], rel["title"]), ("Reliance Industries", "Quarterly results"))
+        self.assertEqual(rel["details"]["eps_estimate"], {"avg": 18.0, "low": 17.2, "high": 19.1, "currency": "INR"})
+        tcs = ev["TCS.NS:results:2027-01-09"]
+        self.assertEqual((tcs["title"], tcs["details"]), ("Quarterly results (expected)", {"estimated": True, "between": ["2027-01-09", "2027-01-13"]}))
+        self.assertEqual(ev["TCS.NS:dividend:2027-01-20"]["details"], {"amount": None, "currency": "INR", "pay_date": "2027-02-05"})
+        alpha = ev["ipo:alpha-pumps:listing"]
+        self.assertEqual((alpha["title"], alpha["symbol"], alpha["watchlist"]), ("Lists on NSE and BSE", None, False))
+        self.assertEqual((alpha["details"]["min_investment"], alpha["details"]["stage"], alpha["details"]["close"]), (14910, "listing", "2026-12-24"))
+        self.assertEqual(ev["ipo:alpha-pumps:close"]["title"], "IPO closes (last day to apply)")
+        self.assertEqual(j["sources"], {"stocks": {"status": "ok", "loaded": 51, "pending": 0, "failed": 0},
+                                        "ipos": {"status": "ok", "updated": "2026-12-19", "count": 2}})   # 2 broken entries skipped
+        self.assertEqual((j["from"], j["to"]), ("2026-12-01", "2027-01-31"))
+
+    def test_another_users_watchlist_stays_private(self):
+        j = self.get(h=self.other)
+        self.assertEqual(j["watchlist"], [])
+        self.assertFalse(any(e["watchlist"] for e in j["events"]))
+        self.assertNotIn("IRCTC.NS", {e["symbol"] for e in j["events"]})
+        self.assertIn("RELIANCE.NS", {e["symbol"] for e in j["events"]})          # still a Nifty 50 stock
+
+    def test_needs_a_login(self):
+        self.assertEqual(self.client.get(self.RANGE).status_code, 401)
+        self.assertEqual(self.client.get(self.RANGE, headers={"Authorization": "Bearer junk"}).status_code, 401)
+        self.fetch.assert_not_called()
+
+    def test_dates_are_checked(self):
+        cases = [
+            ("from=20-12-2026", "The start date should look like 2026-12-20."),
+            ("from=2026-12-01&to=2026-13-01", "2026-13-01 is not a real date."),
+            ("from=2027-01-10&to=2027-01-01", "The end date is before the start date."),
+            ("from=2026-12-01&to=2027-04-01", "Pick a range of 100 days or less."),
+            ("from=2028-01-01&to=2028-01-10", "Pick dates within a year of today."),
+            ("to=" + "9" * 5000, "The end date should look like 2026-12-20."),
+        ]
+        for query, message in cases:
+            with self.subTest(query[:40]):
+                r = self.client.get(f"/calendar?{query}", headers=self.h)
+                self.assertEqual((r.status_code, r.json()["detail"]), (422, message))
+        self.fetch.assert_not_called()
+        j = self.get("/calendar")                                                   # default: the next 30 days
+        self.assertEqual((j["from"], j["to"]), ("2026-12-20", "2027-01-19"))
+
+    def test_yahoo_is_asked_once_a_day(self):
+        self.get(); self.get(h=self.other)
+        self.assertEqual(self.fetch.call_count, 51)                                 # 50 Nifty stocks + IRCTC
+        self.today.return_value = date(2026, 12, 21)
+        self.get()
+        self.assertEqual(self.fetch.call_count, 102)
+
+    def test_yahoo_failing_still_answers_and_retries_later(self):
+        self.fetch.side_effect = OSError("Yahoo is down")
+        j = self.get()
+        self.assertEqual({e["type"] for e in j["events"]}, {"ipo"})
+        self.assertEqual(j["sources"]["stocks"], {"status": "unavailable", "loaded": 0, "pending": 0, "failed": 51})
+        self.get()
+        self.assertEqual(self.fetch.call_count, 51)                                 # not again straight away
+        for entry in self.ec._cache.values():
+            entry["failed_at"] -= self.ec.RETRY_SECONDS + 1
+        self.fetch.side_effect = lambda s: CAL_RAW.get(s, NO_EVENTS)
+        self.assertEqual(self.get()["sources"]["stocks"]["status"], "ok")
+        self.assertEqual(self.fetch.call_count, 102)
+
+    def test_yesterdays_copy_is_kept_when_today_fails(self):
+        self.get()
+        self.today.return_value = date(2026, 12, 21)
+        self.fetch.side_effect = OSError("Yahoo is down")
+        j = self.get()
+        self.assertEqual(j["sources"]["stocks"]["status"], "ok")
+        self.assertIn("RELIANCE.NS:results:2027-01-15", {e["id"] for e in j["events"]})
+
+    def test_slow_stocks_are_reported_pending_then_appear(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        def slow(symbol):
+            if symbol == "RELIANCE.NS":
+                release.wait(10)
+            return CAL_RAW.get(symbol, NO_EVENTS)
+        self.fetch.side_effect = slow
+        with mock.patch.object(self.ec, "WAIT_SECONDS", 0.3):
+            j = self.get()
+        self.assertEqual(j["sources"]["stocks"], {"status": "loading", "loaded": 50, "pending": 1, "failed": 0})
+        self.assertNotIn("RELIANCE.NS", {e["symbol"] for e in j["events"]})
+        release.set()
+        self.ec._inflight["RELIANCE.NS"].result(5)
+        j = self.get()
+        self.assertEqual(j["sources"]["stocks"]["status"], "ok")
+        self.assertIn("RELIANCE.NS:results:2027-01-15", {e["id"] for e in j["events"]})
+        self.assertEqual(self.fetch.call_count, 51)
+
+    def test_missing_or_broken_ipo_file_shows_no_ipos(self):
+        self.ipo_path.unlink()
+        j = self.get()
+        self.assertEqual(j["sources"]["ipos"], {"status": "missing", "updated": None, "count": 0})
+        self.assertNotIn("ipo", {e["type"] for e in j["events"]})
+        self.assertTrue(j["events"])                                                # stock events still show
+        self.write_ipos("{not json")
+        self.assertEqual(self.get()["sources"]["ipos"]["status"], "error")
+        self.write_ipos({"ipos": "none"})
+        self.assertEqual(self.get()["sources"]["ipos"]["status"], "error")
+        self.write_ipos({"updated": "2026-12-21", "ipos": [IPO_FILE["ipos"][0], IPO_FILE["ipos"][0]]})   # edits apply without a restart
+        self.assertEqual(self.get()["sources"]["ipos"], {"status": "ok", "updated": "2026-12-21", "count": 1})   # duplicate skipped
 
 
 class NoAiKeyTest(ApiTestCase):

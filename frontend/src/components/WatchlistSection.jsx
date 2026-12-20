@@ -2,11 +2,13 @@ import { useNavigate } from "react-router"
 import { toast } from "sonner"
 import { X } from "lucide-react"
 import { EmptyState } from "./ui/EmptyState"
+import { TYPES, shortDate } from "../features/calendar/calendarUtils"
 import styles from "./WatchlistSection.module.css"
 
 // ─── WATCHLIST (Home) ─────────────────────────────────────────────
 // prices/loading come from useWatchlistPrices, shared with the Home stat cards.
-export function WatchlistSection({ watchlist, setWatchlist, prices, loading }) {
+// nextEvents: {symbol: the stock's next calendar event}, shown under its name.
+export function WatchlistSection({ watchlist, setWatchlist, prices, loading, nextEvents = {} }) {
   const navigate = useNavigate()
 
   const remove = (w) => {
@@ -37,14 +39,18 @@ export function WatchlistSection({ watchlist, setWatchlist, prices, loading }) {
         {watchlist.map(w => {
           const p = prices[w.symbol]
           const up = p && p.change >= 0
+          const next = nextEvents[w.symbol]
+          const nextText = next && `${next.type === "results" ? "Results" : next.type === "dividend" ? "Ex-dividend" : TYPES[next.type].label} ${shortDate(next.date)}`
           return (
             <li key={w.symbol} className={styles.row}>
               <button type="button" className={styles.main} onClick={() => navigate(`/stocks/${encodeURIComponent(w.symbol)}`)}
-                aria-label={`Analyse ${w.name || w.symbol}`}>
+                aria-label={`Analyse ${w.name || w.symbol}${nextText ? `. Next: ${nextText}` : ""}`}>
                 <span className={styles.avatar} aria-hidden="true">{(w.name || w.symbol).charAt(0)}</span>
                 <span className={styles.names}>
                   <span className={styles.name}>{w.name || w.symbol}</span>
-                  <span className={styles.sym}>{w.symbol}</span>
+                  <span className={styles.sym}>{w.symbol}
+                    {nextText && <span className={styles.next} style={{ "--c": TYPES[next.type].color }}>{nextText}</span>}
+                  </span>
                 </span>
               </button>
               <span className={styles.price}>

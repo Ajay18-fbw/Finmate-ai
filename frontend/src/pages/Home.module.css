@@ -40,6 +40,36 @@
 .learnBtn { text-decoration: none; flex: none; }
 @media (max-width: 520px) { .learnBtn { flex: 1 1 100%; } }
 
+/* Upcoming this week (calendar) */
+.upcoming { margin-top: 18px; }
+.upSk { height: 180px; margin-top: 18px; border-radius: var(--r-lg); }
+.upHead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.upTitle { font-size: 16px; font-weight: 700; }
+.upHead .link { text-decoration: none; }
+.upList { list-style: none; display: grid; gap: 6px; }
+.upRow {
+  width: 100%; display: grid; grid-template-columns: 92px 96px minmax(0, 1fr); align-items: center; gap: 12px;
+  text-align: left; font: inherit; color: var(--text); cursor: pointer; padding: 9px 12px; border-radius: 12px;
+  background: var(--glass); border: 1px solid var(--glass-b); transition: border-color var(--t-fast);
+}
+.upRow:hover { border-color: color-mix(in srgb, var(--c) 50%, transparent); }
+.upDate { font-size: 13px; font-weight: 600; color: var(--sub); }
+.upType {
+  justify-self: start; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+  background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+.upText { min-width: 0; display: flex; gap: 8px; align-items: baseline; }
+.upText b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.upText span:last-child { font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+.upEmpty { font-size: 14px; color: var(--sub); }
+.upMore { font-size: 13px; color: var(--sub); margin-top: 10px; }
+@media (max-width: 640px) {
+  .upRow { grid-template-columns: auto minmax(0, 1fr); row-gap: 4px; }
+  .upType { grid-row: 1; grid-column: 2; }
+  .upText { grid-column: 1 / -1; flex-direction: column; gap: 0; }
+  .upText span:last-child { flex: none; width: 100%; }
+}
+
 /* Features */
 .feat {
   position: relative; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 0;

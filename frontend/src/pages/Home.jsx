@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { WatchlistSection } from "../components/WatchlistSection"
 import { Counter } from "../components/ui/Counter"
@@ -10,6 +11,9 @@ import { TAX_YEAR_LABEL, inr } from "../lib/format"
 import { indianMarketStatus } from "../lib/market"
 import { MarketSummary } from "../features/market/MarketSummary"
 import { useProgress, useTracks } from "../features/learn/useLearn"
+import { EventDialog } from "../features/calendar/EventDialog"
+import { useCalendar, watchKeyOf } from "../features/calendar/useCalendar"
+import { TYPES, addDays, dayHeading, iso, nextBySymbol, parseIso, todayIso } from "../features/calendar/calendarUtils"
 import styles from "./Home.module.css"
 
 const FEATURES = [
@@ -80,9 +84,50 @@ function LearnCard() {
   )
 }
 
+// "Upcoming this week" from the calendar: watchlist events first, at most five.
+function UpcomingCard({ cal, today, onOpen }) {
+  if (!cal.data) return cal.status === "loading" ? <div className={`sk ${styles.upSk}`} /> : null
+  const weekEnd = iso(addDays(parseIso(today), 6))
+  const week = cal.data.events.filter(e => e.date >= today && e.date <= weekEnd)
+  const picked = [...week.filter(e => e.watchlist), ...week.filter(e => !e.watchlist)].slice(0, 5)
+    .sort((a, b) => week.indexOf(a) - week.indexOf(b))
+  return (
+    <div className={`fm-card ${styles.upcoming}`}>
+      <div className={styles.upHead}>
+        <h3 className={styles.upTitle}>Upcoming this week</h3>
+        <Link to="/calendar" className={styles.link}>See calendar →</Link>
+      </div>
+      {picked.length ? (
+        <ul className={styles.upList}>
+          {picked.map(e => (
+            <li key={e.id}>
+              <button type="button" className={styles.upRow} style={{ "--c": TYPES[e.type].color }} onClick={() => onOpen(e)}>
+                <span className={styles.upDate}>{e.date === today ? "Today" : dayHeading(e.date)}</span>
+                <span className={styles.upType}>{TYPES[e.type].label}</span>
+                <span className={styles.upText}>
+                  <b>{e.watchlist && <span aria-label="On your watchlist">★ </span>}{e.name}</b>
+                  <span>{e.title}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.upEmpty}>
+          {cal.data.sources.stocks.status === "loading" ? "Loading this week's dates…" : "No results, dividends or IPO dates this week for your watchlist or the Nifty 50."}
+        </p>
+      )}
+      {week.length > picked.length && <p className={styles.upMore}>+{week.length - picked.length} more this week</p>}
+    </div>
+  )
+}
+
 export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInput, chatInputRef }) {
   const navigate = useNavigate()
   const { prices, loading: pricesLoading } = useWatchlistPrices(watchlist)
+  const today = todayIso()
+  const upcoming = useCalendar(today, iso(addDays(parseIso(today), 60)), watchKeyOf(watchlist))
+  const [openEvent, setOpenEvent] = useState(null)
   const market = indianMarketStatus()
 
   const newChat = () => navigate("/chat", { state: { newChat: true } })
@@ -173,6 +218,7 @@ export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInpu
       <Reveal className="section">
         <div className="label">Market today</div>
         <MarketSummary onOpen={(s) => navigate(`/stocks/${encodeURIComponent(s)}`)} />
+        <UpcomingCard cal={upcoming} today={today} onOpen={setOpenEvent} />
       </Reveal>
 
       {/* 4. Features */}
@@ -195,8 +241,11 @@ export function HomePage({ profile, chats = [], watchlist, setWatchlist, setInpu
             {QUICK_ASKS.map(q => <button key={q} type="button" className="chip" onClick={() => ask(q)}>{q}</button>)}
           </div>
         </div>
-        <WatchlistSection watchlist={watchlist} setWatchlist={setWatchlist} prices={prices} loading={pricesLoading} />
+        <WatchlistSection watchlist={watchlist} setWatchlist={setWatchlist} prices={prices} loading={pricesLoading}
+          nextEvents={upcoming.data ? nextBySymbol(upcoming.data.events, today) : {}} />
       </Reveal>
+      <EventDialog event={openEvent} onClose={() => setOpenEvent(null)}
+        onAnalyse={(s) => { setOpenEvent(null); navigate(`/stocks/${encodeURIComponent(s)}`) }} />
     </div>
   )
 }

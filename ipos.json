@@ -1,0 +1,97 @@
+{
+  "updated": "2026-12-20",
+  "ipos": [
+    {
+      "name": "Sillverton Industries",
+      "board": "Mainboard",
+      "exchanges": ["NSE", "BSE"],
+      "open": "2026-12-16",
+      "close": "2026-12-18",
+      "allotment": "2026-12-21",
+      "listing": "2026-12-23",
+      "price_band": [68, 72],
+      "lot_size": 208,
+      "issue_size_cr": 425,
+      "source": "https://www.ipoji.com/blog/mainboard-ipos-16-17-december-2026/"
+    },
+    {
+      "name": "Svatantra Microfin",
+      "board": "Mainboard",
+      "exchanges": ["NSE", "BSE"],
+      "open": "2026-12-16",
+      "close": "2026-12-18",
+      "allotment": "2026-12-21",
+      "listing": "2026-12-23",
+      "price_band": [104, 110],
+      "lot_size": 136,
+      "issue_size_cr": 2115,
+      "source": "https://www.ipoji.com/blog/mainboard-ipos-16-17-december-2026/"
+    },
+    {
+      "name": "Carlsberg India",
+      "board": "Mainboard",
+      "exchanges": ["NSE", "BSE"],
+      "open": "2026-12-17",
+      "close": "2026-12-21",
+      "allotment": "2026-12-22",
+      "listing": "2026-12-24",
+      "price_band": [404, 425],
+      "lot_size": 35,
+      "issue_size_cr": 3672.8,
+      "source": "https://www.ipoji.com/blog/mainboard-ipos-16-17-december-2026/"
+    },
+    {
+      "name": "Ujin Pharma",
+      "board": "Mainboard",
+      "exchanges": ["NSE", "BSE"],
+      "open": "2026-12-17",
+      "close": "2026-12-21",
+      "allotment": "2026-12-22",
+      "listing": "2026-12-24",
+      "price_band": [145, 153],
+      "lot_size": 90,
+      "issue_size_cr": 293.02,
+      "source": "https://www.ipoji.com/blog/mainboard-ipos-16-17-december-2026/"
+    },
+    {
+      "name": "Appl Containers",
+      "board": "Mainboard",
+      "exchanges": ["NSE", "BSE"],
+      "open": "2026-12-17",
+      "close": "2026-12-21",
+      "allotment": "2026-12-22",
+      "listing": "2026-12-24",
+      "price_band": [774, 819],
+      "lot_size": 18,
+      "issue_size_cr": 306.72,
+      "source": "https://www.ipoji.com/blog/mainboard-ipos-16-17-december-2026/"
+    },
+    {
+      "name": "Supreet Chemicals",
+      "board": "Mainboard",
+      "open": "2026-12-22",
+      "close": "2026-12-24",
+      "price_band": [134, 142],
+      "issue_size_cr": 400,
+      "source": "https://www.ipomarket.in/ipo/upcoming"
+    },
+    {
+      "name": "Krishna Buildspace",
+      "board": "Mainboard",
+      "open": "2026-12-22",
+      "close": "2026-12-24",
+      "price_band": [129, 136],
+      "issue_size_cr": 134.64,
+      "source": "https://www.ipomarket.in/ipo/upcoming"
+    },
+    {
+      "name": "Sagar Defence Engineering",
+      "board": "Mainboard",
+      "open": "2026-12-22",
+      "close": "2026-12-24",
+      "price_band": [93, 98],
+      "issue_size_cr": 3412,
+      "source": "https://www.ipomarket.in/ipo/upcoming"
+    }
+  ]
+}

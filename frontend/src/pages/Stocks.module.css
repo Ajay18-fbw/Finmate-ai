@@ -43,6 +43,7 @@
 .name { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .headActions { display: flex; align-items: center; gap: 8px; flex: none; }
 .verdict { font-size: 13px; padding: 6px 12px; }
+.practice { font-size: 13px; padding: 8px 13px; text-decoration: none; }
 .starOn { color: var(--warn); border-color: var(--warn-bd); background: var(--warn-bg); }
 .priceRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
 .price { font-size: 36px; font-weight: 700; letter-spacing: -0.02em; }

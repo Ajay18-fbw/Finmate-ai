@@ -179,6 +179,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 | 🔍 Screener · ⚖️ Compare · 📰 News | Filter by RSI/P/E/trend, compare two assets, market news | ✅ Live |
 | ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices and each stock's next results or dividend date | ✅ Live |
 | 📅 Calendar | Results dates, dividends and splits for your watchlist and the Nifty 50 (Yahoo Finance), plus IPO dates. Month and list views, filters, and "Upcoming this week" on Home | ✅ Live |
+| 🎮 Paper trading | Practise with ₹10 lakh of virtual money: buy and sell NSE/BSE shares at live prices during market hours, with estimated charges, holdings and P&L, a chart against the Nifty 50, and an AI coach that reviews your trades. Virtual money only, no real trades | ✅ Live |
 | 🧾 Tax Calculator | Old vs new regime for salaried individuals, tax year 2026-27 rules (standard deduction, 87A rebate with marginal relief, surcharge, cess) | ✅ Live |
 | 📈 SIP Planner | SIP returns and "how much per month for my target" | ✅ Live |
 | 📚 Learn | 19 short lessons in 5 tracks (money basics, investing, stock market, technical analysis, tax), each with a ₹ example and a quiz. Open without an account; progress saves when signed in. "Ask FinMate about this" opens the chat with the lesson as context | ✅ Live |
@@ -225,6 +226,7 @@ Finmate-ai/
 ├── learn.py             # Learn section: reads lessons/, scores quizzes, saves progress
 ├── events_calendar.py   # Calendar: Yahoo results/dividend/split dates + ipos.json
 ├── ipos.json            # IPO dates for the calendar, kept up to date by hand
+├── paper_trading.py     # Paper trading: virtual account, orders, charges, P&L, AI coach
 ├── lessons/             # Lesson content: tracks.json + one Markdown file per lesson
 ├── tests/               # Unit tests + offline API tests
 ├── requirements.txt     # Pinned backend dependencies
@@ -317,6 +319,17 @@ Yahoo Finance has no IPO data, and FinMate never scrapes NSE or BSE, so the cale
 
 Only `name`, `open` and `close` are required; leave out anything not announced yet. Add `symbol` once the stock lists, so "Analyse" works for it. The server picks up edits without a restart. An entry with a mistake is skipped and logged, and a missing file just shows no IPOs. Remove old IPOs now and then: anything more than a year old never shows.
 
+### Paper trading rules
+
+Paper trading is for practice only: virtual money, no broker, no payments, no real trades.
+
+- Each account starts with ₹10,00,000. "Start over" deletes the orders and resets the cash.
+- Only NSE and BSE shares and ETFs (symbols ending `.NS` or `.BO`) can be traded, since the account is in rupees.
+- Every order is a market order at Yahoo Finance's latest price, fetched by the server. A price sent by the browser is ignored.
+- Orders are accepted only while NSE is open (Monday to Friday, 9:15 AM to 3:30 PM IST). Outside those hours they are refused with a message saying when trading reopens; nothing is queued. On market holidays Yahoo has no price from that day, so orders are refused too.
+- Charges are an estimate for delivery trades at a typical discount broker: brokerage of 0.1% up to ₹20, 0.1% STT, NSE and SEBI fees, 0.015% stamp duty on buys, a ₹20 DP charge on sells, and 18% GST on the fees. They come out of the virtual cash. Rates are in `paper_trading.py`.
+- Holdings use the average cost method. Money is stored in paise, so balances add up exactly.
+
 ### Deployment
 
 - **Backend (Render):** `render.yaml` is included. Set `GROQ_API_KEY`, `JWT_SECRET`, `DATABASE_URL` (Postgres — Render's disk is wiped on redeploy, so SQLite loses users) and `PYTHON_VERSION=3.13`.
@@ -358,6 +371,7 @@ Full interactive docs: `http://localhost:8000/docs`.
 - [x] Tax calculator (old vs new regime, current rules) and SIP planner
 - [x] User accounts (JWT) with a watchlist synced across devices
 - [x] Automated tests
+- [x] Events calendar (results, dividends, splits, IPOs) and paper trading with virtual money
 - [ ] Password reset by email
 - [ ] Caching, rate limiting and faster AI responses
 - [ ] Portfolio tracker and real mutual fund data

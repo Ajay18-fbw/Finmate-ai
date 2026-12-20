@@ -24,6 +24,7 @@ const ComparePage  = page(() => import("./pages/Compare"), "ComparePage")
 const LearnPage    = page(() => import("./pages/Learn"), "LearnPage")
 const LessonPage   = page(() => import("./pages/Learn"), "LessonPage")
 const NewsPage     = page(() => import("./pages/News"), "NewsPage")
+const PaperPage    = page(() => import("./pages/Paper"), "PaperPage")
 const ProfilePage  = page(() => import("./pages/Profile"), "ProfilePage")
 const ScreenerPage = page(() => import("./pages/Screener"), "ScreenerPage")
 const SipPage      = page(() => import("./pages/Sip"), "SipPage")
@@ -352,6 +353,7 @@ export default function App() {
         <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} />} />
         <Route path="/news" element={<NewsPage />} />
         <Route path="/calendar" element={<CalendarPage watchlist={watchlist} />} />
+        <Route path="/paper" element={<PaperPage />} />
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/screener" element={<ScreenerPage />} />
         <Route path="/learn" element={<LearnPage loggedIn />} />

@@ -4,7 +4,7 @@ load_dotenv()  # before importing modules that read the environment
 from fastapi import FastAPI, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StringConstraints
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from datetime import date, timedelta
 import uuid
 from stock_data import get_stock_data
@@ -16,6 +16,7 @@ import market_summary
 import conversations
 import learn
 import events_calendar
+import paper_trading
 from conversations import ai_title, fallback_title, now_iso
 from symbols import resolve_known, pick_search_result, search_local
 from verdict import extract_verdict
@@ -54,6 +55,7 @@ def startup():
     init_db()
     conversations.init_tables()      # also moves each user's old single chat into a conversation
     learn.init_tables()
+    paper_trading.init_tables()      # new tables only
 
 def clean_data(obj):
     if isinstance(obj, dict):
@@ -569,6 +571,52 @@ def get_calendar(start: Optional[str] = Query(None, alias="from"), end: Optional
         raise HTTPException(status_code=422, detail=problem)
     watchlist = load_user_profile(current_user["user_id"])["watchlist"]
     return {"success": True, **events_calendar.get_calendar(first, last, watchlist)}
+
+# ─── PAPER TRADING ────────────────────────────────────────────────
+# Virtual money only: no broker, payment or real-money integration. Each endpoint uses the
+# logged-in user's own account and nothing else.
+class PaperOrderIn(BaseModel):
+    symbol: str = Field("", max_length=40)
+    side  : str = Field("", max_length=10)
+    qty   : Any = None      # checked by paper_trading.clean_qty, for plain-English errors
+    # Any price the browser sends is ignored: orders fill at the server's latest price.
+
+def paper(fn, *args):
+    try:
+        return fn(*args)
+    except paper_trading.PaperError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+@app.get("/paper/account")
+def paper_account(current_user: dict = Depends(get_current_user)):
+    return {"success": True, **paper(paper_trading.snapshot, current_user["user_id"])}
+
+@app.get("/paper/quote")
+def paper_quote(symbol: str = Query("", max_length=40), side: str = Query("BUY", max_length=10),
+                qty: str = Query("1", max_length=12), current_user: dict = Depends(get_current_user)):
+    return {"success": True, **paper(paper_trading.quote_view, current_user["user_id"], symbol, side, qty)}
+
+@app.post("/paper/order")
+def paper_order(req: PaperOrderIn, current_user: dict = Depends(get_current_user)):
+    order = paper(paper_trading.place_order, current_user["user_id"], req.symbol, req.side, req.qty)
+    return {"success": True, "order": order}
+
+@app.get("/paper/orders")
+def paper_orders(current_user: dict = Depends(get_current_user)):
+    return {"success": True, "orders": paper_trading.order_list(current_user["user_id"])}
+
+@app.post("/paper/reset")
+def paper_reset(current_user: dict = Depends(get_current_user)):
+    paper_trading.reset(current_user["user_id"])
+    return {"success": True, **paper(paper_trading.snapshot, current_user["user_id"])}
+
+@app.get("/paper/performance")
+def paper_performance(current_user: dict = Depends(get_current_user)):
+    return {"success": True, **paper(paper_trading.performance, current_user["user_id"])}
+
+@app.post("/paper/coach")
+def paper_coach(current_user: dict = Depends(get_current_user)):
+    return {"success": True, **paper(paper_trading.coach, current_user["user_id"])}
 
 # ─── GOALS ────────────────────────────────────────────────────────
 # Expected yearly return used for "save ₹X a month" estimates, by risk profile.

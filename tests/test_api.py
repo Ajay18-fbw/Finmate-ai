@@ -13,7 +13,7 @@ import tempfile
 import threading
 import types
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -68,7 +68,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn", "events_calendar"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn", "events_calendar", "paper_trading"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -1034,6 +1034,374 @@ class CalendarApiTest(ApiTestCase):
         self.assertEqual(self.get()["sources"]["ipos"]["status"], "error")
         self.write_ipos({"updated": "2026-12-21", "ipos": [IPO_FILE["ipos"][0], IPO_FILE["ipos"][0]]})   # edits apply without a restart
         self.assertEqual(self.get()["sources"]["ipos"], {"status": "ok", "updated": "2026-12-21", "count": 1})   # duplicate skipped
+
+
+# ─── Paper trading ────────────────────────────────────────────────
+def _ist(y, mo, d, h=10, mi=0):
+    import pytz
+    return pytz.timezone("Asia/Kolkata").localize(datetime(y, mo, d, h, mi))
+
+
+FRI = _ist(2026, 12, 18, 11)          # a Friday, NSE open
+SUN = _ist(2026, 12, 20, 12)          # a Sunday
+MON = _ist(2026, 12, 21, 10)          # a Monday, NSE open
+
+
+def paper_quote(price, prev=None, at=MON, name="ITC Limited", currency="INR", kind="EQUITY"):
+    return {"price": price, "prev_close": prev, "at": at, "name": name, "currency": currency, "type": kind}
+
+
+class PaperParsingTest(unittest.TestCase):
+    """The pure rules: charges, market hours, input checks, money formatting, average cost."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pt = main.paper_trading
+
+    def test_charges_for_a_buy_and_a_sell(self):
+        buy = self.pt.charges("BUY", 1_000_000)              # ₹10,000
+        amounts = {i["key"]: i["amount"] for i in buy["items"]}
+        # brokerage ₹10 (0.1% < ₹20), STT ₹10, exchange ₹0.31, SEBI ₹0.01, stamp ₹1.50, GST 18% of ₹10.32
+        self.assertEqual(amounts, {"brokerage": 1000, "stt": 1000, "exchange": 31, "sebi": 1, "stamp": 150, "gst": 186})
+        self.assertEqual(buy["total"], 2368)
+        sell = self.pt.charges("SELL", 1_000_000)
+        amounts = {i["key"]: i["amount"] for i in sell["items"]}
+        self.assertEqual(amounts["dp"], 2000)
+        self.assertNotIn("stamp", amounts)
+        self.assertEqual(amounts["gst"], 546)                # 18% of ₹30.32: DP charge included
+        self.assertEqual(sell["total"], 4578)
+        self.assertEqual({i["key"]: i["amount"] for i in self.pt.charges("BUY", 10_000_000)["items"]}["brokerage"], 2000)
+
+    def test_market_hours(self):
+        state = self.pt.market_state
+        self.assertTrue(state(MON)["open"])
+        self.assertTrue(state(_ist(2026, 12, 21, 9, 15))["open"])
+        self.assertFalse(state(_ist(2026, 12, 21, 15, 30))["open"])
+        self.assertIn("opens today", state(_ist(2026, 12, 21, 8, 0))["message"])
+        self.assertIn("opens tomorrow", state(_ist(2026, 12, 21, 16, 0))["message"])
+        self.assertIn("closed for the weekend. It opens tomorrow at 9:15 AM IST.", state(SUN)["message"])
+        self.assertIn("closed for the weekend. It opens on Monday", state(_ist(2026, 12, 19, 12))["message"])
+        self.assertIn("on Monday", state(_ist(2026, 12, 18, 15, 45))["message"])
+        holiday = state(MON, last_session=date(2026, 12, 18))
+        self.assertFalse(holiday["open"])
+        self.assertIn("holiday", holiday["message"])
+        self.assertTrue(state(_ist(2026, 12, 21, 9, 20), last_session=date(2026, 12, 18))["open"])  # prices may lag
+
+    def test_bad_input_is_refused_in_plain_english(self):
+        for raw in (0, -1, 1.5, "ten", "1e3", True, None, [], 100_001, "٣"):
+            with self.subTest(qty=raw), self.assertRaises(self.pt.PaperError) as cm:
+                self.pt.clean_qty(raw)
+            self.assertEqual(cm.exception.status, 422)
+        self.assertEqual([self.pt.clean_qty(v) for v in (5, 5.0, " 5 ")], [5, 5, 5])
+        for raw in ("", "AAPL", "BTC-USD", "^NSEI", "ITC", "ITC.NSE", "GC=F", "A" * 25 + ".NS"):
+            with self.subTest(symbol=raw), self.assertRaises(self.pt.PaperError):
+                self.pt.clean_symbol(raw)
+        self.assertEqual(self.pt.clean_symbol(" itc.ns "), "ITC.NS")
+        self.assertEqual(self.pt.clean_symbol("M&M.BO"), "M&M.BO")
+        self.assertEqual(self.pt.clean_side(" sell "), "SELL")
+        with self.assertRaises(self.pt.PaperError):
+            self.pt.clean_side("HOLD")
+
+    def test_money_and_affordable_quantity(self):
+        self.assertEqual(self.pt.inr(100_000_000), "₹10,00,000.00")
+        self.assertEqual(self.pt.inr(123_456), "₹1,234.56")
+        self.assertEqual(self.pt.inr(-5), "-₹0.05")
+        most = self.pt.max_affordable(30_000, 100_000_000)
+        cost = lambda q: q * 30_000 + self.pt.charges("BUY", q * 30_000)["total"]
+        self.assertLessEqual(cost(most), 100_000_000)
+        self.assertGreater(cost(most + 1), 100_000_000)
+        self.assertEqual(self.pt.max_affordable(30_000, 29_999), 0)
+
+    def test_average_cost(self):
+        orders = [
+            {"symbol": "X.NS", "name": "X", "side": "BUY", "qty": 10, "price_paise": 10_000, "charges_paise": 50, "created_at": "2026-12-18T05:00:00Z"},
+            {"symbol": "X.NS", "name": "X", "side": "BUY", "qty": 10, "price_paise": 12_000, "charges_paise": 50, "created_at": "2026-12-18T06:00:00Z"},
+            {"symbol": "X.NS", "name": "X", "side": "SELL", "qty": 5, "price_paise": 13_000, "charges_paise": 70, "created_at": "2026-12-18T07:00:00Z"},
+        ]
+        positions, flow, realised, paid = self.pt.replay(orders)
+        self.assertEqual(positions["X.NS"]["qty"], 15)
+        self.assertEqual(positions["X.NS"]["basis"], 165_000)           # average ₹110 kept after the sale
+        self.assertEqual(realised, 5 * 13_000 - 55_000)
+        self.assertEqual(paid, 170)
+        self.assertEqual(flow, -100_000 - 120_000 + 65_000 - 170)
+
+
+class PaperApiTest(ApiTestCase):
+    """The /paper endpoints: login, input checks, server-side prices, market hours, exact P&L,
+    privacy between users, and orders racing for the same cash."""
+
+    def setUp(self):
+        super().setUp()
+        self.pt = main.paper_trading
+        self.pt.clear_caches()
+        self.addCleanup(self.pt.clear_caches)
+        self.clock = [MON]
+        self.prices = {"ITC.NS": paper_quote(300.0, 295.0), "^NSEI": paper_quote(24_000.0, 23_900.0, name="NIFTY 50", kind="INDEX")}
+        self.closes = {}
+        self.patch("now_ist", side_effect=lambda: self.clock[0])
+        self.fetch = self.patch("fetch_quote", side_effect=lambda s: self.prices.get(s))
+        self.patch("fetch_closes", side_effect=lambda s, first: self.closes.get(s, {}))
+        self.reg = self.register(f"p{id(self)}@example.com")
+        self.h = {"Authorization": f"Bearer {self.reg['token']}"}
+
+    def patch(self, name, new=mock.DEFAULT, **kw):
+        p = mock.patch.object(self.pt, name, new, **kw)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def at(self, moment):
+        self.clock[0] = moment
+        self.pt.clear_caches()
+
+    def price(self, symbol, price, prev=None, at=None):
+        self.prices[symbol] = paper_quote(price, prev, at or self.clock[0])
+        self.pt.clear_caches()
+
+    def order(self, side, qty, symbol="ITC.NS", h=None, **extra):
+        return self.client.post("/paper/order", headers=h or self.h, json={"symbol": symbol, "side": side, "qty": qty, **extra})
+
+    def account(self, h=None):
+        r = self.client.get("/paper/account", headers=h or self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def refused(self, r, status, *phrases):
+        self.assertEqual(r.status_code, status, r.text)
+        detail = r.json()["detail"]
+        self.assertIsInstance(detail, str)
+        for phrase in phrases:
+            self.assertIn(phrase, detail)
+
+    def test_every_endpoint_needs_a_login(self):
+        for method, path in [("get", "/paper/account"), ("get", "/paper/quote?symbol=ITC.NS"), ("post", "/paper/order"),
+                             ("get", "/paper/orders"), ("post", "/paper/reset"), ("get", "/paper/performance"), ("post", "/paper/coach")]:
+            for headers in ({}, {"Authorization": "Bearer junk"}):
+                with self.subTest(path=path, headers=headers):
+                    self.assertEqual(getattr(self.client, method)(path, headers=headers).status_code, 401)
+        self.fetch.assert_not_called()
+
+    def test_new_account_starts_with_ten_lakh(self):
+        a = self.account()
+        self.assertEqual((a["cash"], a["starting_cash"], a["total_value"], a["total_pnl"], a["return_pct"]), (1_000_000.0, 1_000_000.0, 1_000_000.0, 0.0, 0.0))
+        self.assertEqual(a["holdings"], [])
+        self.assertEqual(a["note"], "Virtual money for practice. No real trades.")
+        self.assertTrue(a["market"]["open"])
+
+    def test_buy_then_partial_sell_then_reset_keeps_pnl_exact(self):
+        r = self.order("BUY", 10)
+        self.assertEqual(r.status_code, 200, r.text)
+        buy = r.json()["order"]
+        c1 = self.pt.charges("BUY", 10 * 30_000)["total"]
+        self.assertEqual((buy["side"], buy["qty"], buy["price"], buy["charges"], buy["total"]), ("BUY", 10, 300.0, c1 / 100, (300_000 + c1) / 100))
+        a = self.account()
+        self.assertEqual(a["cash"], (100_000_000 - 300_000 - c1) / 100)
+        self.assertEqual([(h["symbol"], h["qty"], h["avg_price"], h["value"], h["pnl"]) for h in a["holdings"]], [("ITC.NS", 10, 300.0, 3000.0, 0.0)])
+
+        self.price("ITC.NS", 310.0, 295.0)
+        r = self.order("SELL", 4)
+        self.assertEqual(r.status_code, 200, r.text)
+        c2 = self.pt.charges("SELL", 4 * 31_000)["total"]
+        a = self.account()
+        cash = 100_000_000 - 300_000 - c1 + 124_000 - c2
+        self.assertEqual(a["cash"], cash / 100)
+        h = a["holdings"][0]
+        self.assertEqual((h["qty"], h["avg_price"], h["price"], h["value"], h["invested"], h["pnl"]), (6, 300.0, 310.0, 1860.0, 1800.0, 60.0))
+        self.assertEqual((a["realised_pnl"], a["unrealised_pnl"], a["charges_paid"]), (40.0, 60.0, (c1 + c2) / 100))
+        self.assertEqual(a["total_value"], (cash + 186_000) / 100)
+        self.assertEqual(a["total_pnl"], (10_000 - c1 - c2) / 100)            # ₹40 + ₹60, less charges
+        self.assertEqual(a["return_pct"], round((10_000 - c1 - c2) / 100_000_000 * 100, 2))
+        self.assertEqual(a["day_change"], a["total_pnl"])                      # everything happened today
+        orders = self.client.get("/paper/orders", headers=self.h).json()["orders"]
+        self.assertEqual([(o["side"], o["qty"], o["price"]) for o in orders], [("SELL", 4, 310.0), ("BUY", 10, 300.0)])
+        self.assertEqual(orders[0]["total"], (124_000 - c2) / 100)
+
+        self.at(_ist(2026, 12, 21, 11))
+        r = self.client.post("/paper/reset", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        a = r.json()
+        self.assertEqual((a["cash"], a["total_value"], a["total_pnl"], a["realised_pnl"], a["charges_paid"], a["holdings"]), (1_000_000.0, 1_000_000.0, 0.0, 0.0, 0.0, []))
+        self.assertEqual(a["started_at"], "2026-12-21T05:30:00Z")
+        self.assertEqual(self.client.get("/paper/orders", headers=self.h).json()["orders"], [])
+
+    def test_every_validation_rule(self):
+        for qty in (0, -1, 1.5, "ten", True, None):
+            with self.subTest(qty=qty):
+                self.refused(self.order("BUY", qty), 422, "Quantity")
+        self.refused(self.order("HOLD", 1), 422, "buy or sell")
+        for symbol in ("AAPL", "BTC-USD", "^NSEI", ""):
+            with self.subTest(symbol=symbol):
+                self.refused(self.order("BUY", 1, symbol=symbol), 422)
+        self.fetch.assert_not_called()                                          # refused before asking Yahoo
+        self.refused(self.order("BUY", 1, symbol="NOPE.NS"), 422, "couldn't find a price for NOPE.NS")
+        self.prices["USDX.NS"] = paper_quote(10.0, currency="USD")
+        self.refused(self.order("BUY", 1, symbol="USDX.NS"), 422, "isn't priced in rupees")
+        self.refused(self.order("BUY", 4000), 422, "Not enough virtual cash", "You can afford up to 3,3")
+        self.refused(self.order("SELL", 1), 422, "You don't own any ITC.NS shares")
+        self.assertEqual(self.order("BUY", 5).status_code, 200)
+        self.refused(self.order("SELL", 6), 422, "You own 5 ITC.NS shares, so you can sell at most 5.")
+        self.assertEqual(self.account()["holdings"][0]["qty"], 5)                # nothing changed by the refusals
+        self.assertEqual(self.account()["order_count"], 1)
+
+    def test_the_price_comes_from_the_server(self):
+        r = self.order("BUY", 2, price=1, price_paise=100)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["order"]["price"], 300.0)
+
+    def test_orders_only_while_nse_is_open(self):
+        self.at(SUN)
+        self.refused(self.order("BUY", 1), 409, "only be placed while NSE is open", "It opens tomorrow")
+        self.at(_ist(2026, 12, 18, 15, 30))
+        self.refused(self.order("BUY", 1), 409, "has closed for the day")
+        self.fetch.assert_not_called()
+        a = self.account()                                                       # the page still works
+        self.assertFalse(a["market"]["open"])
+        self.at(MON)
+        self.price("ITC.NS", 300.0, 295.0, at=FRI)                               # a holiday: no price from today
+        self.refused(self.order("BUY", 1), 409, "no price for ITC.NS from today's session")
+        self.assertEqual(self.account()["order_count"], 0)
+
+    def test_yahoo_down(self):
+        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        self.pt.clear_caches()
+        self.fetch.side_effect = OSError("network down")
+        self.refused(self.order("BUY", 1), 503, "Couldn't get a price for ITC.NS")
+        a = self.account()                                                       # valued at the last price paid
+        self.assertFalse(a["prices_ok"])
+        self.assertEqual((a["holdings"][0]["price"], a["holdings"][0]["price_ok"]), (300.0, False))
+
+    def test_one_user_cannot_see_or_change_another_users_account(self):
+        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        other = {"Authorization": f"Bearer {self.register(f'q{id(self)}@example.com')['token']}"}
+        b = self.account(other)
+        self.assertEqual((b["cash"], b["holdings"], b["order_count"]), (1_000_000.0, [], 0))
+        self.assertEqual(self.client.get("/paper/orders", headers=other).json()["orders"], [])
+        self.refused(self.order("SELL", 10, h=other), 422, "You don't own any ITC.NS shares")
+        self.assertEqual(self.client.post("/paper/reset", headers=other).status_code, 200)
+        a = self.account()
+        self.assertEqual((a["holdings"][0]["qty"], a["order_count"]), (10, 1))
+        self.assertEqual(len(self.client.get("/paper/orders", headers=self.h).json()["orders"]), 1)
+
+    def test_two_orders_at_once_cannot_spend_the_same_cash(self):
+        self.price("BIG.NS", 6000.0, 6000.0)
+        user_id = self.reg["user"]["id"]
+        gate, results = threading.Barrier(2), []
+
+        def buy():
+            gate.wait()
+            try:
+                results.append(self.pt.place_order(user_id, "BIG.NS", "BUY", 100))   # ₹6 lakh each
+            except self.pt.PaperError as e:
+                results.append(e)
+
+        threads = [threading.Thread(target=buy) for _ in range(2)]
+        for t in threads: t.start()
+        for t in threads: t.join(10)
+        self.assertEqual(sorted(type(r).__name__ for r in results), ["PaperError", "dict"])
+        self.assertIn("Not enough virtual cash", next(r for r in results if isinstance(r, Exception)).message)
+        a = self.account()
+        self.assertEqual(a["holdings"][0]["qty"], 100)
+        self.assertGreater(a["cash"], 0)
+
+    def test_the_days_change_counts_from_the_previous_close(self):
+        self.at(FRI)
+        self.prices["^NSEI"] = paper_quote(24_000.0, 23_900.0, at=FRI, kind="INDEX")
+        self.price("ITC.NS", 290.0, 285.0)
+        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        c1 = self.pt.charges("BUY", 290_000)["total"]
+        self.at(MON)
+        self.prices["^NSEI"] = paper_quote(24_100.0, 24_000.0, kind="INDEX")
+        self.price("ITC.NS", 300.0, 292.0)                                       # Friday closed at ₹292
+        a = self.account()
+        self.assertEqual(a["holdings"][0]["day_change"], 80.0)                   # 10 × (300 − 292)
+        self.assertEqual(a["day_change"], 80.0)
+        before = 100_000_000 - 290_000 - c1 + 292_000
+        self.assertEqual(a["day_change_pct"], round(8_000 / before * 100, 2))
+        self.assertEqual(self.order("BUY", 5).status_code, 200)                  # bought today at ₹300: no gain yet
+        c2 = self.pt.charges("BUY", 150_000)["total"]
+        a = self.account()
+        self.assertEqual(a["holdings"][0]["day_change"], 80.0)
+        self.assertEqual(a["day_change"], (8_000 - c2) / 100)
+        self.assertEqual(a["session_date"], "2026-12-21")
+
+    def test_performance_against_the_nifty(self):
+        self.at(_ist(2026, 12, 18, 9, 30))
+        self.account()                                                            # opens the account on Friday
+        self.at(FRI)
+        self.prices["^NSEI"] = paper_quote(24_000.0, at=FRI, kind="INDEX")
+        self.price("ITC.NS", 290.0, 285.0)
+        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        c = self.pt.charges("BUY", 290_000)["total"]
+        self.closes = {"^NSEI": {date(2026, 12, 16): 99.0, date(2026, 12, 17): 100.0, date(2026, 12, 18): 101.0, date(2026, 12, 21): 102.0},
+                       "ITC.NS": {date(2026, 12, 17): 288.0, date(2026, 12, 18): 292.0, date(2026, 12, 21): 300.0}}
+        self.at(_ist(2026, 12, 21, 16))
+        r = self.client.get("/paper/performance", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        p = r.json()
+        self.assertEqual(p["status"], "ok")
+        self.assertEqual([(x["date"], x["nifty_pct"]) for x in p["points"]], [("2026-12-17", 0.0), ("2026-12-18", 1.0), ("2026-12-21", 2.0)])
+        fri = 100_000_000 - 290_000 - c + 292_000
+        mon = 100_000_000 - 290_000 - c + 300_000
+        self.assertEqual([x["value"] for x in p["points"]], [1_000_000.0, fri / 100, mon / 100])
+        self.assertEqual(p["points"][2]["return_pct"], round((mon - 100_000_000) / 1_000_000, 2))
+
+        self.closes = {}                                                          # Yahoo has nothing: an empty state
+        self.pt.clear_caches()
+        p = self.client.get("/paper/performance", headers=self.h).json()
+        self.assertEqual((p["status"], p["points"]), ("unavailable", []))
+
+    def test_quote_estimate(self):
+        r = self.client.get("/paper/quote?symbol=itc.ns&side=BUY&qty=10", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        q = r.json()
+        fee = self.pt.charges("BUY", 300_000)["total"]
+        self.assertEqual((q["symbol"], q["price"], q["value"], q["charges"]["total"], q["total"]), ("ITC.NS", 300.0, 3000.0, fee / 100, (300_000 + fee) / 100))
+        self.assertIn("Stamp duty", [i["label"] for i in q["charges"]["items"]])
+        self.assertEqual(q["max_qty"], self.pt.max_affordable(30_000, 100_000_000))
+        self.assertIsNone(q["problem"])
+        self.assertIn("Not enough virtual cash", self.client.get("/paper/quote?symbol=ITC.NS&qty=5000", headers=self.h).json()["problem"])
+        sell = self.client.get("/paper/quote?symbol=ITC.NS&side=SELL&qty=1", headers=self.h).json()
+        self.assertIn("don't own any", sell["problem"])
+        self.assertIn("DP charge", [i["label"] for i in sell["charges"]["items"]])
+        self.refused(self.client.get("/paper/quote?symbol=ITC.NS&qty=0", headers=self.h), 422, "at least 1 share")
+        self.refused(self.client.get("/paper/quote?symbol=AAPL", headers=self.h), 422, ".NS or .BO")
+        self.at(SUN)
+        self.price("ITC.NS", 300.0, 295.0, at=FRI)
+        q = self.client.get("/paper/quote?symbol=ITC.NS&qty=1", headers=self.h).json()  # costs can still be explored
+        self.assertFalse(q["market"]["open"])
+        self.assertIsNone(q["problem"])                                           # the page shows "NSE is closed" instead
+        self.at(MON)
+        self.price("ITC.NS", 300.0, 295.0, at=FRI)                                # open by the clock, but a holiday
+        q = self.client.get("/paper/quote?symbol=ITC.NS&qty=1", headers=self.h).json()
+        self.assertIn("no price for ITC.NS from today's session", q["problem"])
+
+    def test_ai_coach(self):
+        self.refused(self.client.post("/paper/coach", headers=self.h), 422, "Place a few practice trades first")
+        self.assertEqual(self.order("BUY", 3000).status_code, 200)               # ~90% in one share
+        ai = self.patch("complete", return_value="What went well\n• You started small.")
+        r = self.client.post("/paper/coach", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        review = r.json()
+        self.assertEqual(review["text"], "What went well\n• You started small.")
+        self.assertEqual(review["note"], "For education only, not SEBI-registered investment advice.")
+        self.assertEqual(review["lessons"][0]["id"], "risk")
+        self.assertTrue(all(main.learn.get_lesson(l["id"]) for l in review["lessons"]))
+        prompt = ai.call_args[0][0][0]["content"]
+        self.assertIn("Never tell them to buy, sell or hold", prompt)
+        self.client.post("/paper/coach", headers=self.h)
+        self.assertEqual(ai.call_count, 1)                                        # same trades: the saved review
+        self.assertEqual(self.order("SELL", 10).status_code, 200)
+        self.client.post("/paper/coach", headers=self.h)
+        self.assertEqual(ai.call_count, 2)
+        ai.side_effect = self.pt.AINotConfigured()
+        self.assertEqual(self.order("SELL", 10).status_code, 200)
+        self.refused(self.client.post("/paper/coach", headers=self.h), 503, "AI coach is switched off")
+
+    def test_tables_are_added_without_touching_existing_data(self):
+        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        self.pt.init_tables()                                                     # a restart runs it again
+        self.assertEqual(self.account()["holdings"][0]["qty"], 10)
+        ok = self.client.post("/auth/login", json={"email": f"p{id(self)}@example.com", "password": "secret123"})
+        self.assertEqual(ok.status_code, 200)
 
 
 class NoAiKeyTest(ApiTestCase):

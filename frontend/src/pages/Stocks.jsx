@@ -159,6 +159,9 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               </div>
               <div className={styles.headActions}>
                 {verdict && <span className={`pill ${vClass} ${styles.verdict}`}>▶ {verdict.text}</span>}
+                {/\.(NS|BO)$/.test(d.symbol) && (
+                  <Link to={`/paper?symbol=${encodeURIComponent(d.symbol)}`} className={`btn-ghost ${styles.practice}`}>Practice trade</Link>
+                )}
                 <button type="button" className={`icon-btn ${watched ? styles.starOn : ""}`} onClick={() => addToWatchlist(d.symbol, d.name)}
                   aria-pressed={watched} aria-label={watched ? `${d.symbol} is in your watchlist` : `Add ${d.symbol} to watchlist`} title={watched ? "In your watchlist" : "Add to watchlist"}>
                   <Star size={18} fill={watched ? "currentColor" : "none"} aria-hidden="true" />

@@ -1,0 +1,49 @@
+/* Always on screen: it sticks just under the top bar while the page scrolls. */
+.virtual {
+  position: sticky; top: calc(var(--topbar-h) + 8px); z-index: 40;
+  display: flex; align-items: center; gap: 8px; width: fit-content; margin: -10px 0 14px;
+  padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  color: var(--text); background: var(--bg2); border: 1px solid var(--up-bd);
+  box-shadow: var(--shadow-pop);
+}
+.virtual svg { color: var(--up); flex: none; }
+
+.market { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--sub); margin: 0 0 16px; }
+.marketHint { color: var(--muted); }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+.main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.side { position: sticky; top: calc(var(--topbar-h) + 60px); max-height: calc(100vh - var(--topbar-h) - 76px); overflow-y: auto; border-radius: var(--r-lg); }
+
+.cardTitle { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+.cardSub { font-size: 13px; color: var(--sub); margin: -4px 0 12px; }
+.cardLabel { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sub); }
+.muted { font-size: 13px; color: var(--sub); margin: 8px 0 0; line-height: 1.5; }
+
+/* Portfolio value */
+.valueHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.reset { font-size: 12.5px; padding: 6px 12px; }
+.total { display: block; font-size: 38px; font-weight: 700; letter-spacing: -0.02em; margin-top: 6px; }
+.day { font-size: 14px; font-weight: 600; margin: 4px 0 0; }
+.dayLabel { color: var(--sub); font-weight: 500; font-family: var(--font); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--glass-b); }
+.stats dt { font-size: 12px; color: var(--sub); margin-bottom: 3px; }
+.stats dd { margin: 0; font-size: 15px; font-weight: 600; }
+.stats dd small { display: block; font-size: 11.5px; font-weight: 500; opacity: 0.85; }
+.started { font-size: 12px; color: var(--muted); margin: 14px 0 0; }
+.valueSk { height: 230px; border-radius: var(--r-lg); }
+
+.foot { font-size: 12px; color: var(--sub); line-height: 1.6; margin: 26px 0 0; max-width: 860px; }
+
+/* Narrow screens: one column. The order panel comes right after the portfolio value. */
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .main { display: contents; }
+  .side { position: static; max-height: none; overflow: visible; }
+  .valueSlot { order: 1; } .side { order: 2; } .holdings { order: 3; } .perfSlot { order: 4; } .orders { order: 5; } .coachSlot { order: 6; }
+}
+@media (max-width: 640px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .total { font-size: 30px; }
+  .virtual { margin-top: -14px; }
+}

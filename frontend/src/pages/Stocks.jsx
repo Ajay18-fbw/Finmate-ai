@@ -159,7 +159,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               </div>
               <div className={styles.headActions}>
                 {verdict && <span className={`pill ${vClass} ${styles.verdict}`}>▶ {verdict.text}</span>}
-                {/\.(NS|BO)$/.test(d.symbol) && (
+                {!d.symbol.startsWith("^") && (
                   <Link to={`/paper?symbol=${encodeURIComponent(d.symbol)}`} className={`btn-ghost ${styles.practice}`}>Practice trade</Link>
                 )}
                 <button type="button" className={`icon-btn ${watched ? styles.starOn : ""}`} onClick={() => addToWatchlist(d.symbol, d.name)}

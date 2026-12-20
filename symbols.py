@@ -136,9 +136,22 @@ def search_local(query: str, limit: int = 8):
     results, seen = [], set()
     for key, (symbol, name) in STOCK_DB.items():
         if (q in key or q in name.lower()) and symbol not in seen:
-            results.append({"symbol": symbol, "name": name, "exchange": exchange_of(symbol)})
+            results.append({"symbol": symbol, "name": name, "exchange": exchange_of(symbol), "type": type_of(symbol)})
             seen.add(symbol)
     return results[:limit]
+
+
+def type_of(symbol: str) -> str:
+    """Yahoo's quoteType for a known symbol: INDEX, CURRENCY, FUTURE, CRYPTOCURRENCY or EQUITY."""
+    if symbol.startswith("^"):
+        return "INDEX"
+    if symbol.endswith("=X"):
+        return "CURRENCY"
+    if symbol.endswith("=F"):
+        return "FUTURE"
+    if "-USD" in symbol:
+        return "CRYPTOCURRENCY"
+    return "EQUITY"
 
 
 def exchange_of(symbol: str) -> str:

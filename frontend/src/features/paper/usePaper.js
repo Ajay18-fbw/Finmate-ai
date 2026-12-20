@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import axios from "axios"
 import { API } from "../../lib/api"
 
-const REFRESH_MS = 60_000          // prices move while NSE is open: refresh the account every minute
+const REFRESH_MS = 60_000          // prices move while a market is open: refresh the account every minute
 
 // The paper trading account, its orders and its performance chart.
 // refresh() fetches all three again (after an order); the previous data stays on screen meanwhile.
@@ -27,8 +27,9 @@ export function usePaper() {
     return () => { cancelled = true }
   }, [version])
 
-  // While NSE is open, keep holdings' prices fresh (only when the tab is visible).
-  const open = Boolean(account.data?.market?.open)
+  // While NSE or the market of anything held is open (crypto never closes), keep prices fresh,
+  // only when the tab is visible.
+  const open = Boolean(account.data?.market?.open || account.data?.live)
   useEffect(() => {
     if (!open) return
     const id = setInterval(() => {

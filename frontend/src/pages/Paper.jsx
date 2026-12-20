@@ -11,7 +11,7 @@ import { CoachCard } from "../features/paper/CoachCard"
 import { OrderPanel } from "../features/paper/OrderPanel"
 import { Holdings, OrderHistory } from "../features/paper/PaperTables"
 import { usePaper } from "../features/paper/usePaper"
-import { INDIAN_SHARE, VIRTUAL_NOTE, change, errorText, longDay, money, pctChange, shortDay, todayIst, tone } from "../features/paper/paperUtils"
+import { TRADABLE, VIRTUAL_NOTE, change, errorText, longDay, money, pctChange, shortDay, todayIst, tone } from "../features/paper/paperUtils"
 import styles from "./Paper.module.css"
 
 const ReturnChart = lazy(() => import("../features/paper/ReturnChart"))
@@ -22,13 +22,21 @@ function MarketLine({ market }) {
     <p className={styles.market}>
       <span className={market.open ? "live-dot" : "live-dot off"} aria-hidden="true" />
       {market.message}
-      {!market.open && <span className={styles.marketHint}> You can still look around and check prices and charges.</span>}
+      {!market.open && <span className={styles.marketHint}> You can still trade: when a market is closed, orders fill at its last price.</span>}
     </p>
   )
 }
 
+// The day's change covers each market's latest session: "today", "on Fri, 18 Dec", or, when the
+// markets held last traded on different days, "since each market's last close".
+function dayLabel(a) {
+  const days = [...new Set(a.holdings.map(h => h.session_date).filter(Boolean))]
+  if (days.length > 1) return "since each market's last close"
+  const day = days[0] ?? a.session_date
+  return day === todayIst() ? "today" : `on ${shortDay(day)}`
+}
+
 function ValueCard({ a, onReset }) {
-  const today = a.session_date === todayIst()
   return (
     <section className={`fm-card ${styles.value}`} aria-labelledby="value-title">
       <div className={styles.valueHead}>
@@ -37,7 +45,7 @@ function ValueCard({ a, onReset }) {
       </div>
       <Counter value={a.total_value} format={money} className={styles.total} />
       <p className={`num ${styles.day} ${tone(a.day_change)}`}>
-        {change(a.day_change, a.day_change_pct)} <span className={styles.dayLabel}>{today ? "today" : `on ${shortDay(a.session_date)}`}</span>
+        {change(a.day_change, a.day_change_pct)} <span className={styles.dayLabel}>{dayLabel(a)}</span>
       </p>
       <dl className={styles.stats}>
         <div><dt>Cash available</dt><dd className="num">{money(a.cash)}</dd></div>
@@ -81,13 +89,13 @@ export function PaperPage() {
   const [params] = useSearchParams()
   const start = (params.get("symbol") || "").toUpperCase()
   const { account, orders, perf, refresh, retry, setAccountData } = usePaper()
-  const [ticket, setTicket] = useState({ symbol: INDIAN_SHARE.test(start) ? start : "", side: "BUY", n: 0 })
+  const [ticket, setTicket] = useState({ symbol: TRADABLE.test(start) ? start : "", side: "BUY", n: 0 })
   const [resetOpen, setResetOpen] = useState(false)
   const [resetting, setResetting] = useState(false)
 
   useEffect(() => { window.scrollTo(0, 0) }, [])
 
-  const trade = (symbol, side) => setTicket(t => ({ symbol, side, n: t.n + 1 }))
+  const trade = (symbol, side, qty) => setTicket(t => ({ symbol, side, qty, n: t.n + 1 }))
 
   async function reset() {
     setResetting(true)
@@ -109,7 +117,7 @@ export function PaperPage() {
     <div className="page">
       <div className="label">Practice</div>
       <h1 className="h2">Paper trading</h1>
-      <p className="lead">Buy and sell NSE and BSE shares at real market prices with ₹10 lakh of virtual money. See how orders, charges and profit and loss work before you risk anything.</p>
+      <p className="lead">Practise with ₹10 lakh of virtual money: Indian and world shares, crypto, forex and commodities, at real prices and at any time. See how orders, charges, currencies and profit and loss work before you risk anything.</p>
       <p className={styles.virtual} role="note"><ShieldCheck size={15} aria-hidden="true" /> {VIRTUAL_NOTE}</p>
 
       {account.status === "error" && !a ? (
@@ -127,7 +135,7 @@ export function PaperPage() {
               </div>
               <section className={`fm-card ${styles.holdings}`} aria-labelledby="holdings-title">
                 <h2 id="holdings-title" className={styles.cardTitle}>Holdings</h2>
-                {a ? <Holdings holdings={a.holdings} onTrade={trade} dayWord={a.session_date === todayIst() ? "today" : `on ${shortDay(a.session_date).split(",")[0]}`} /> : <div className="sk" style={{ height: 120 }} />}
+                {a ? <Holdings holdings={a.holdings} onTrade={trade} /> : <div className="sk" style={{ height: 120 }} />}
                 {a && !a.prices_ok && <p className={styles.muted}>Some live prices couldn't be updated.</p>}
               </section>
               <div className={styles.perfSlot}><Performance perf={perf} /></div>
@@ -140,16 +148,17 @@ export function PaperPage() {
               <div className={styles.coachSlot}><CoachCard key={a?.started_at} orderCount={a?.order_count ?? 0} /></div>
             </div>
             <aside className={styles.side} aria-label="Order panel">
-              <OrderPanel key={ticket.n} ticket={ticket} market={a?.market} onPlaced={refresh} />
+              <OrderPanel key={ticket.n} ticket={ticket} onPlaced={refresh} />
             </aside>
           </div>
 
           <p className={styles.foot}>
-            How it works: every order is a market order at Yahoo Finance's latest price, placed while NSE is open
-            (Monday to Friday, 9:15 AM to 3:30 PM IST). Charges are an estimate for delivery trades at a typical discount
-            broker: brokerage of 0.1% up to ₹20, STT, exchange and SEBI fees, stamp duty on buys, a ₹20 DP charge on sells,
-            and GST. Real brokers' charges differ. Exchange holidays aren't listed here, but on those days there are no new
-            prices, so orders are refused. {VIRTUAL_NOTE}
+            How it works: every order is a market order at Yahoo Finance's latest price, and you can place one at any time.
+            When a market is closed, the order fills at its last price and is marked "after hours"; a real order would wait
+            for the market to open. Prices in other currencies are converted to rupees at the live exchange rate. Charges are
+            rough estimates for each kind of asset, shown in the order panel: for Indian shares, brokerage of 0.1% up to ₹20,
+            STT, exchange and SEBI fees, stamp duty on buys, a ₹20 DP charge on sells and GST; for world shares, brokerage and
+            about 1% for currency conversion; for crypto, an exchange fee; for forex, the spread. Real charges differ. {VIRTUAL_NOTE}
           </p>
         </>
       )}

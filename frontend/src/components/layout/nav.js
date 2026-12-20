@@ -9,7 +9,7 @@ export const NAV = [
   { to: "/screener", label: "Screener", icon: ScanSearch,       keywords: "filter scan rsi oversold" },
   { to: "/news",     label: "News",     icon: Newspaper,        keywords: "headlines sentiment" },
   { to: "/calendar", label: "Calendar", icon: CalendarDays,     keywords: "events ipo results earnings dividend split bonus dates" },
-  { to: "/paper",    label: "Paper trading", icon: Wallet,      keywords: "practice virtual demo simulator buy sell trade portfolio holdings" },
+  { to: "/paper",    label: "Paper trading", icon: Wallet,      keywords: "practice virtual demo simulator buy sell trade portfolio holdings crypto bitcoin forex gold us stocks" },
   { to: "/compare",  label: "Compare",  icon: Scale,            keywords: "versus vs two stocks" },
   { to: "/tax",      label: "Tax",      icon: Receipt,          keywords: "income tax regime 80c calculator" },
   { to: "/sip",      label: "SIP",      icon: PiggyBank,        keywords: "mutual fund invest calculator goal" },

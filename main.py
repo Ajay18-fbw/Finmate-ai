@@ -281,7 +281,8 @@ def search_stocks(query: str):
                 name = item.get("shortname") or item.get("longname") or sym
                 if sym and sym not in seen:
                     results.append({"symbol": sym, "name": name,
-                                    "exchange": item.get("exchange", "US")})
+                                    "exchange": item.get("exchange", "US"),
+                                    "type": item.get("quoteType")})
                     seen.add(sym)
         except Exception:
             logger.warning("yfinance search failed for %r", query, exc_info=True)
@@ -593,7 +594,7 @@ def paper_account(current_user: dict = Depends(get_current_user)):
 
 @app.get("/paper/quote")
 def paper_quote(symbol: str = Query("", max_length=40), side: str = Query("BUY", max_length=10),
-                qty: str = Query("1", max_length=12), current_user: dict = Depends(get_current_user)):
+                qty: str = Query("1", max_length=24), current_user: dict = Depends(get_current_user)):
     return {"success": True, **paper(paper_trading.quote_view, current_user["user_id"], symbol, side, qty)}
 
 @app.post("/paper/order")

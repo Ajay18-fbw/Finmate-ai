@@ -14,6 +14,7 @@ import threading
 import types
 import unittest
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -1045,32 +1046,56 @@ def _ist(y, mo, d, h=10, mi=0):
 FRI = _ist(2026, 12, 18, 11)          # a Friday, NSE open
 SUN = _ist(2026, 12, 20, 12)          # a Sunday
 MON = _ist(2026, 12, 21, 10)          # a Monday, NSE open
+UNITS = 10 ** 8                       # quantities are stored in hundred-millionths
 
 
-def paper_quote(price, prev=None, at=MON, name="ITC Limited", currency="INR", kind="EQUITY"):
-    return {"price": price, "prev_close": prev, "at": at, "name": name, "currency": currency, "type": kind}
+def paper_quote(price, prev=None, at=MON, name="ITC Limited", currency="INR", kind="EQUITY", exchange=None, period=None):
+    return {"price": price, "prev_close": prev, "at": at, "name": name, "currency": currency, "type": kind,
+            "exchange": exchange, "period": period}
+
+
+def paper_row(side, qty, price, charges=0, symbol="X.NS", at="2026-12-18T05:00:00Z", kind="india", currency="INR", fx=1.0):
+    """A stored order, as paper_trading.replay reads it."""
+    units = int(Decimal(str(qty)) * UNITS)
+    return {"symbol": symbol, "name": "X", "kind": kind, "currency": currency, "side": side, "qty_units": units,
+            "price": price, "fx_rate": fx, "value_paise": round(qty * price * fx * 100), "charges_paise": charges,
+            "after_hours": 0, "created_at": at}
 
 
 class PaperParsingTest(unittest.TestCase):
-    """The pure rules: charges, market hours, input checks, money formatting, average cost."""
+    """The pure rules: charges, market hours, input checks, kinds of asset, currencies, money
+    formatting, average cost."""
 
     @classmethod
     def setUpClass(cls):
         cls.pt = main.paper_trading
 
-    def test_charges_for_a_buy_and_a_sell(self):
-        buy = self.pt.charges("BUY", 1_000_000)              # ₹10,000
-        amounts = {i["key"]: i["amount"] for i in buy["items"]}
+    def amounts(self, kind, side, value):
+        return {i["key"]: i["amount"] for i in self.pt.charges(kind, side, value)["items"]}
+
+    def test_charges_for_indian_shares(self):
+        buy = self.pt.charges("india", "BUY", 1_000_000)               # ₹10,000
         # brokerage ₹10 (0.1% < ₹20), STT ₹10, exchange ₹0.31, SEBI ₹0.01, stamp ₹1.50, GST 18% of ₹10.32
-        self.assertEqual(amounts, {"brokerage": 1000, "stt": 1000, "exchange": 31, "sebi": 1, "stamp": 150, "gst": 186})
+        self.assertEqual(self.amounts("india", "BUY", 1_000_000), {"brokerage": 1000, "stt": 1000, "exchange": 31, "sebi": 1, "stamp": 150, "gst": 186})
         self.assertEqual(buy["total"], 2368)
-        sell = self.pt.charges("SELL", 1_000_000)
-        amounts = {i["key"]: i["amount"] for i in sell["items"]}
-        self.assertEqual(amounts["dp"], 2000)
-        self.assertNotIn("stamp", amounts)
-        self.assertEqual(amounts["gst"], 546)                # 18% of ₹30.32: DP charge included
-        self.assertEqual(sell["total"], 4578)
-        self.assertEqual({i["key"]: i["amount"] for i in self.pt.charges("BUY", 10_000_000)["items"]}["brokerage"], 2000)
+        sell = self.amounts("india", "SELL", 1_000_000)
+        self.assertEqual(sell["dp"], 2000)
+        self.assertNotIn("stamp", sell)
+        self.assertEqual(sell["gst"], 546)                              # 18% of ₹30.32: DP charge included
+        self.assertEqual(self.pt.charges("india", "SELL", 1_000_000)["total"], 4578)
+        self.assertEqual(self.amounts("india", "BUY", 10_000_000)["brokerage"], 2000)
+
+    def test_charges_for_other_markets(self):
+        # ₹10,000 orders. World shares: 0.25% brokerage, 1% currency conversion, GST on brokerage.
+        self.assertEqual(self.amounts("world", "BUY", 1_000_000), {"brokerage": 2500, "conversion": 10_000, "gst": 450})
+        self.assertEqual(self.pt.charges("world", "SELL", 1_000_000)["total"], 12_950)
+        self.assertEqual(self.amounts("crypto", "BUY", 1_000_000), {"fee": 2000, "gst": 360})
+        self.assertEqual(self.amounts("forex", "SELL", 1_000_000), {"spread": 500})
+        self.assertEqual(self.amounts("commodity", "BUY", 1_000_000), {"brokerage": 300, "gst": 54})
+        self.assertEqual(self.amounts("commodity", "SELL", 1_000_000), {"brokerage": 300, "ctt": 100, "gst": 54})
+        self.assertEqual(self.amounts("commodity", "BUY", 10_000_000)["brokerage"], 2000)   # capped at ₹20
+        self.assertEqual(self.amounts("fund", "BUY", 1_000_000), {"stamp": 50})
+        self.assertEqual(self.pt.charges("fund", "SELL", 1_000_000)["total"], 0)
 
     def test_market_hours(self):
         state = self.pt.market_state
@@ -1087,48 +1112,110 @@ class PaperParsingTest(unittest.TestCase):
         self.assertIn("holiday", holiday["message"])
         self.assertTrue(state(_ist(2026, 12, 21, 9, 20), last_session=date(2026, 12, 18))["open"])  # prices may lag
 
+    def test_each_market_says_whether_it_is_open(self):
+        from datetime import timedelta
+        status = self.pt.market_status
+        fri_close = _ist(2026, 12, 18, 15, 30)
+        closed = status("ITC.NS", "india", paper_quote(300.0, at=fri_close), SUN)
+        self.assertFalse(closed["open"])
+        self.assertIn("NSE is closed for the weekend. It opens tomorrow", closed["message"])
+        self.assertIn("Orders fill at the last price, from Fri 18 Dec, 3:30 PM IST.", closed["message"])
+        self.assertIn("no price for ITC.NS from today yet", status("ITC.NS", "india", paper_quote(300.0, at=fri_close), MON)["message"])
+        self.assertEqual(status("ITC.NS", "india", paper_quote(300.0, at=MON), MON), {"open": True, "message": "NSE is open until 3:30 PM IST."})
+        coin = paper_quote(50_000.0, at=SUN - timedelta(minutes=5), currency="USD", kind="CRYPTOCURRENCY")
+        self.assertTrue(status("BTC-USD", "crypto", coin, SUN)["open"])                   # crypto never closes
+        self.assertIn("no fresh price", status("BTC-USD", "crypto", coin, SUN + timedelta(hours=2))["message"])
+        us_close = _ist(2026, 12, 19, 2, 30)                                             # 4:00 PM in New York
+        self.assertIn("This market is closed now. Orders fill at the last price, from Sat 19 Dec, 2:30 AM IST.",
+                      status("AAPL", "world", paper_quote(200.0, at=us_close, currency="USD"), SUN)["message"])
+        live = paper_quote(200.0, at=SUN - timedelta(minutes=1), currency="USD", period=(SUN - timedelta(hours=1), SUN + timedelta(hours=5)))
+        self.assertTrue(status("AAPL", "world", live, SUN)["open"])
+        self.assertFalse(status("AAPL", "world", live, SUN + timedelta(hours=6))["open"])  # after the session's end
+        self.assertIn("priced once a day", status("0P0000XVKP.BO", "fund", paper_quote(50.0, at=fri_close), SUN)["message"])
+
     def test_bad_input_is_refused_in_plain_english(self):
-        for raw in (0, -1, 1.5, "ten", "1e3", True, None, [], 100_001, "٣"):
+        for raw in (0, -1, "-1", "ten", "1e3", True, None, [], 10 ** 9 + 1, "٣", "0.123456789", float("nan"), ""):
             with self.subTest(qty=raw), self.assertRaises(self.pt.PaperError) as cm:
                 self.pt.clean_qty(raw)
             self.assertEqual(cm.exception.status, 422)
-        self.assertEqual([self.pt.clean_qty(v) for v in (5, 5.0, " 5 ")], [5, 5, 5])
-        for raw in ("", "AAPL", "BTC-USD", "^NSEI", "ITC", "ITC.NSE", "GC=F", "A" * 25 + ".NS"):
+        self.assertEqual([self.pt.clean_qty(v) for v in (5, 5.0, " 5 ", "5.", "0.5", 0.25, "0.00000001")],
+                         [Decimal(5), Decimal(5), Decimal(5), Decimal(5), Decimal("0.5"), Decimal("0.25"), Decimal("0.00000001")])
+        with self.assertRaises(self.pt.PaperError) as cm:
+            self.pt.units_for(Decimal("1.5"), "india")
+        self.assertIn("whole shares", cm.exception.message)
+        with self.assertRaises(self.pt.PaperError) as cm:
+            self.pt.units_for(Decimal("0.12345"), "world")
+        self.assertIn("at most 4 decimal places for world shares", cm.exception.message)
+        self.assertEqual(self.pt.units_for(Decimal("0.00000001"), "crypto"), 1)
+        self.assertEqual(self.pt.units_for(Decimal("10"), "india"), 10 * UNITS)
+        for raw in ("", "^NSEI", "A" * 30, "BAD SYMBOL", "ITC/NS"):
             with self.subTest(symbol=raw), self.assertRaises(self.pt.PaperError):
                 self.pt.clean_symbol(raw)
-        self.assertEqual(self.pt.clean_symbol(" itc.ns "), "ITC.NS")
-        self.assertEqual(self.pt.clean_symbol("M&M.BO"), "M&M.BO")
+        with self.assertRaises(self.pt.PaperError) as cm:
+            self.pt.clean_symbol("^nsei")
+        self.assertIn("index", cm.exception.message)
+        self.assertEqual([self.pt.clean_symbol(s) for s in (" itc.ns ", "M&M.BO", "btc-usd", "EURINR=X", "GC=F", "AAPL", "VOD.L")],
+                         ["ITC.NS", "M&M.BO", "BTC-USD", "EURINR=X", "GC=F", "AAPL", "VOD.L"])
         self.assertEqual(self.pt.clean_side(" sell "), "SELL")
         with self.assertRaises(self.pt.PaperError):
             self.pt.clean_side("HOLD")
+
+    def test_kinds_units_and_currencies(self):
+        kinds = [("ITC.NS", "EQUITY", "INR", "india"), ("NIFTYBEES.NS", "ETF", "INR", "india"), ("AAPL", "EQUITY", "USD", "world"),
+                 ("SPY", "ETF", "USD", "world"), ("VFIAX", "MUTUALFUND", "USD", "world"), ("0P0000XVKP.BO", "MUTUALFUND", "INR", "fund"),
+                 ("BTC-USD", "CRYPTOCURRENCY", "USD", "crypto"), ("EURINR=X", "CURRENCY", "INR", "forex"), ("GC=F", "FUTURE", "USD", "commodity"),
+                 ("AAPL260116C00100000", "OPTION", "USD", None), ("BTC-USD", None, None, "crypto"), ("GC=F", None, None, "commodity"),
+                 ("INR=X", None, None, "forex"), ("^NSEI", None, None, None)]
+        for symbol, typ, currency, kind in kinds:
+            with self.subTest(symbol=symbol, typ=typ):
+                self.assertEqual(self.pt.kind_of(symbol, typ, currency), kind)
+        self.assertEqual([self.pt.unit_of(s, k) for s, k in (("BTC-USD", "crypto"), ("EURINR=X", "forex"), ("INR=X", "forex"), ("AAPL", "world"), ("GC=F", "commodity"))],
+                         ["BTC", "EUR", "USD", "share", "unit"])
+        self.assertEqual(self.pt.currency_of("GBp"), ("GBP", 100))
+        self.assertEqual([self.pt.fx_symbol(c) for c in ("INR", None, "USD", "GBp")], [None, None, "USDINR=X", "GBPINR=X"])
+        price, prev = self.pt.convert(paper_quote(124.45, 120.0, currency="GBp"), paper_quote(120.0, 118.0, kind="CURRENCY"))
+        self.assertAlmostEqual(price, 1.2445 * 120 * 100)                 # pence to pounds to paise
+        self.assertAlmostEqual(prev, 1.20 * 118 * 100)                    # yesterday's close at yesterday's rate
+        self.assertEqual(self.pt.convert(paper_quote(200.0, currency="USD"), None), (None, None))   # no rate: no price
+        self.assertEqual([self.pt.amount(u, unit) for u, unit in ((UNITS, "share"), (10 * UNITS, "share"), (150_000, "BTC"), (1000 * UNITS, "share"), (UNITS // 2, "unit"))],
+                         ["1 share", "10 shares", "0.0015 BTC", "1,000 shares", "0.5 units"])
 
     def test_money_and_affordable_quantity(self):
         self.assertEqual(self.pt.inr(100_000_000), "₹10,00,000.00")
         self.assertEqual(self.pt.inr(123_456), "₹1,234.56")
         self.assertEqual(self.pt.inr(-5), "-₹0.05")
-        most = self.pt.max_affordable(30_000, 100_000_000)
-        cost = lambda q: q * 30_000 + self.pt.charges("BUY", q * 30_000)["total"]
-        self.assertLessEqual(cost(most), 100_000_000)
-        self.assertGreater(cost(most + 1), 100_000_000)
-        self.assertEqual(self.pt.max_affordable(30_000, 29_999), 0)
+        for kind, unit_paise, step in (("india", 30_000.0, UNITS), ("crypto", 400_000_000.0, 1), ("world", 1_800_000.0, 10_000)):
+            with self.subTest(kind=kind):
+                cost = lambda u: (lambda v: v + self.pt.charges(kind, "BUY", v)["total"])(self.pt.value_of(u, unit_paise))
+                most = self.pt.max_affordable(unit_paise, 100_000_000, kind)
+                self.assertEqual(most % step, 0)
+                self.assertLessEqual(cost(most), 100_000_000)
+                self.assertGreater(cost(most + step), 100_000_000)
+        self.assertEqual(self.pt.max_affordable(30_000.0, 29_999, "india"), 0)
 
     def test_average_cost(self):
-        orders = [
-            {"symbol": "X.NS", "name": "X", "side": "BUY", "qty": 10, "price_paise": 10_000, "charges_paise": 50, "created_at": "2026-12-18T05:00:00Z"},
-            {"symbol": "X.NS", "name": "X", "side": "BUY", "qty": 10, "price_paise": 12_000, "charges_paise": 50, "created_at": "2026-12-18T06:00:00Z"},
-            {"symbol": "X.NS", "name": "X", "side": "SELL", "qty": 5, "price_paise": 13_000, "charges_paise": 70, "created_at": "2026-12-18T07:00:00Z"},
-        ]
+        orders = [paper_row("BUY", 10, 100.0, 50), paper_row("BUY", 10, 120.0, 50, at="2026-12-18T06:00:00Z"),
+                  paper_row("SELL", 5, 130.0, 70, at="2026-12-18T07:00:00Z")]
         positions, flow, realised, paid = self.pt.replay(orders)
-        self.assertEqual(positions["X.NS"]["qty"], 15)
+        self.assertEqual(positions["X.NS"]["units"], 15 * UNITS)
         self.assertEqual(positions["X.NS"]["basis"], 165_000)           # average ₹110 kept after the sale
-        self.assertEqual(realised, 5 * 13_000 - 55_000)
+        self.assertEqual(realised, 65_000 - 55_000)
         self.assertEqual(paid, 170)
         self.assertEqual(flow, -100_000 - 120_000 + 65_000 - 170)
+        # Dollars: the average is kept in dollars and in rupees, so exchange-rate moves show.
+        usd = [paper_row("BUY", 2, 100.0, symbol="AAPL", kind="world", currency="USD", fx=90.0),
+               paper_row("BUY", 2, 110.0, symbol="AAPL", kind="world", currency="USD", fx=92.0),
+               paper_row("SELL", 1, 120.0, symbol="AAPL", kind="world", currency="USD", fx=91.0)]
+        positions, _, realised, _ = self.pt.replay(usd)
+        p = positions["AAPL"]
+        self.assertEqual((p["units"], p["basis"]), (3 * UNITS, 1_800_000 + 2_024_000 - 956_000))
+        self.assertEqual(realised, 1_092_000 - 956_000)
+        self.assertAlmostEqual(p["native"] / 3, 105.0)                   # $105 average, in dollars
 
 
 class PaperApiTest(ApiTestCase):
-    """The /paper endpoints: login, input checks, server-side prices, market hours, exact P&L,
-    privacy between users, and orders racing for the same cash."""
+    """The /paper endpoints: login, input checks, server-side prices, any-time orders, every
+    market and currency, exact P&L, privacy between users, and orders racing for the same cash."""
 
     def setUp(self):
         super().setUp()
@@ -1136,7 +1223,8 @@ class PaperApiTest(ApiTestCase):
         self.pt.clear_caches()
         self.addCleanup(self.pt.clear_caches)
         self.clock = [MON]
-        self.prices = {"ITC.NS": paper_quote(300.0, 295.0), "^NSEI": paper_quote(24_000.0, 23_900.0, name="NIFTY 50", kind="INDEX")}
+        self.prices = {"ITC.NS": paper_quote(300.0, 295.0), "^NSEI": paper_quote(24_000.0, 23_900.0, name="NIFTY 50", kind="INDEX"),
+                       "USDINR=X": paper_quote(90.0, 89.0, name="USD/INR", kind="CURRENCY")}
         self.closes = {}
         self.patch("now_ist", side_effect=lambda: self.clock[0])
         self.fetch = self.patch("fetch_quote", side_effect=lambda s: self.prices.get(s))
@@ -1153,12 +1241,22 @@ class PaperApiTest(ApiTestCase):
         self.clock[0] = moment
         self.pt.clear_caches()
 
-    def price(self, symbol, price, prev=None, at=None):
-        self.prices[symbol] = paper_quote(price, prev, at or self.clock[0])
+    def price(self, symbol, price, prev=None, at=None, **kw):
+        self.prices[symbol] = paper_quote(price, prev, at or self.clock[0], **kw)
         self.pt.clear_caches()
 
     def order(self, side, qty, symbol="ITC.NS", h=None, **extra):
         return self.client.post("/paper/order", headers=h or self.h, json={"symbol": symbol, "side": side, "qty": qty, **extra})
+
+    def placed(self, side, qty, symbol="ITC.NS"):
+        r = self.order(side, qty, symbol)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["order"]
+
+    def quote(self, h=None, **params):
+        r = self.client.get("/paper/quote", headers=h or self.h, params=params)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
 
     def account(self, h=None):
         r = self.client.get("/paper/account", headers=h or self.h)
@@ -1188,24 +1286,23 @@ class PaperApiTest(ApiTestCase):
         self.assertTrue(a["market"]["open"])
 
     def test_buy_then_partial_sell_then_reset_keeps_pnl_exact(self):
-        r = self.order("BUY", 10)
-        self.assertEqual(r.status_code, 200, r.text)
-        buy = r.json()["order"]
-        c1 = self.pt.charges("BUY", 10 * 30_000)["total"]
-        self.assertEqual((buy["side"], buy["qty"], buy["price"], buy["charges"], buy["total"]), ("BUY", 10, 300.0, c1 / 100, (300_000 + c1) / 100))
+        buy = self.placed("BUY", 10)
+        c1 = self.pt.charges("india", "BUY", 10 * 30_000)["total"]
+        self.assertEqual((buy["side"], buy["qty"], buy["price"], buy["charges"], buy["total"], buy["after_hours"]),
+                         ("BUY", 10, 300.0, c1 / 100, (300_000 + c1) / 100, False))
         a = self.account()
         self.assertEqual(a["cash"], (100_000_000 - 300_000 - c1) / 100)
         self.assertEqual([(h["symbol"], h["qty"], h["avg_price"], h["value"], h["pnl"]) for h in a["holdings"]], [("ITC.NS", 10, 300.0, 3000.0, 0.0)])
 
         self.price("ITC.NS", 310.0, 295.0)
-        r = self.order("SELL", 4)
-        self.assertEqual(r.status_code, 200, r.text)
-        c2 = self.pt.charges("SELL", 4 * 31_000)["total"]
+        self.placed("SELL", 4)
+        c2 = self.pt.charges("india", "SELL", 4 * 31_000)["total"]
         a = self.account()
         cash = 100_000_000 - 300_000 - c1 + 124_000 - c2
         self.assertEqual(a["cash"], cash / 100)
         h = a["holdings"][0]
         self.assertEqual((h["qty"], h["avg_price"], h["price"], h["value"], h["invested"], h["pnl"]), (6, 300.0, 310.0, 1860.0, 1800.0, 60.0))
+        self.assertEqual((h["tag"], h["unit"], h["currency"], h["kind"]), ("NSE", "share", "INR", "india"))
         self.assertEqual((a["realised_pnl"], a["unrealised_pnl"], a["charges_paid"]), (40.0, 60.0, (c1 + c2) / 100))
         self.assertEqual(a["total_value"], (cash + 186_000) / 100)
         self.assertEqual(a["total_pnl"], (10_000 - c1 - c2) / 100)            # ₹40 + ₹60, less charges
@@ -1224,44 +1321,110 @@ class PaperApiTest(ApiTestCase):
         self.assertEqual(self.client.get("/paper/orders", headers=self.h).json()["orders"], [])
 
     def test_every_validation_rule(self):
-        for qty in (0, -1, 1.5, "ten", True, None):
+        for qty in (0, -1, "ten", True, None, "0.123456789"):
             with self.subTest(qty=qty):
                 self.refused(self.order("BUY", qty), 422, "Quantity")
         self.refused(self.order("HOLD", 1), 422, "buy or sell")
-        for symbol in ("AAPL", "BTC-USD", "^NSEI", ""):
+        for symbol in ("^NSEI", "", "BAD SYMBOL"):
             with self.subTest(symbol=symbol):
                 self.refused(self.order("BUY", 1, symbol=symbol), 422)
+        self.refused(self.order("BUY", 1, symbol="^NSEI"), 422, "can't buy an index itself", "NIFTYBEES.NS")
         self.fetch.assert_not_called()                                          # refused before asking Yahoo
+        self.refused(self.order("BUY", 1.5), 422, "Indian shares trade in whole shares")
         self.refused(self.order("BUY", 1, symbol="NOPE.NS"), 422, "couldn't find a price for NOPE.NS")
-        self.prices["USDX.NS"] = paper_quote(10.0, currency="USD")
-        self.refused(self.order("BUY", 1, symbol="USDX.NS"), 422, "isn't priced in rupees")
+        self.prices["AAPL260116C00100000"] = paper_quote(5.0, currency="USD", kind="OPTION")
+        self.refused(self.order("BUY", 1, symbol="AAPL260116C00100000"), 422, "can't be traded here")
+        self.prices["ODD.X"] = paper_quote(10.0, currency="XYZ")
+        self.refused(self.order("BUY", 1, symbol="ODD.X"), 422, "priced in XYZ", "can't convert XYZ to rupees")
+        self.prices["SHIB-USD"] = paper_quote(0.00001, currency="USD", kind="CRYPTOCURRENCY", name="Shiba Inu")
+        self.refused(self.order("BUY", 1, symbol="SHIB-USD"), 422, "worth less than ₹1")
         self.refused(self.order("BUY", 4000), 422, "Not enough virtual cash", "You can afford up to 3,3")
         self.refused(self.order("SELL", 1), 422, "You don't own any ITC.NS shares")
-        self.assertEqual(self.order("BUY", 5).status_code, 200)
+        self.placed("BUY", 5)
         self.refused(self.order("SELL", 6), 422, "You own 5 ITC.NS shares, so you can sell at most 5.")
         self.assertEqual(self.account()["holdings"][0]["qty"], 5)                # nothing changed by the refusals
         self.assertEqual(self.account()["order_count"], 1)
 
     def test_the_price_comes_from_the_server(self):
-        r = self.order("BUY", 2, price=1, price_paise=100)
+        r = self.order("BUY", 2, price=1, price_paise=100, value_paise=1, fx_rate=0.01)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["order"]["price"], 300.0)
+        self.assertEqual((r.json()["order"]["price"], r.json()["order"]["value"]), (300.0, 600.0))
 
-    def test_orders_only_while_nse_is_open(self):
+    def test_orders_fill_any_time_at_the_last_price(self):
         self.at(SUN)
-        self.refused(self.order("BUY", 1), 409, "only be placed while NSE is open", "It opens tomorrow")
-        self.at(_ist(2026, 12, 18, 15, 30))
-        self.refused(self.order("BUY", 1), 409, "has closed for the day")
-        self.fetch.assert_not_called()
-        a = self.account()                                                       # the page still works
-        self.assertFalse(a["market"]["open"])
+        self.price("ITC.NS", 300.0, 295.0, at=_ist(2026, 12, 18, 15, 30))        # Friday's close
+        q = self.quote(symbol="ITC.NS", qty=1)
+        self.assertFalse(q["status"]["open"])
+        self.assertIn("closed for the weekend", q["status"]["message"])
+        self.assertIn("Orders fill at the last price, from Fri 18 Dec, 3:30 PM IST.", q["status"]["message"])
+        self.assertIsNone(q["problem"])
+        o = self.placed("BUY", 1)
+        self.assertEqual((o["price"], o["after_hours"]), (300.0, True))
+        self.assertIn("last price", o["status"]["message"])
+        self.price("BTC-USD", 50_000.0, 49_000.0, currency="USD", kind="CRYPTOCURRENCY", name="Bitcoin USD")
+        self.assertFalse(self.placed("BUY", "0.001", "BTC-USD")["after_hours"])  # crypto is open on Sunday
         self.at(MON)
-        self.price("ITC.NS", 300.0, 295.0, at=FRI)                               # a holiday: no price from today
-        self.refused(self.order("BUY", 1), 409, "no price for ITC.NS from today's session")
-        self.assertEqual(self.account()["order_count"], 0)
+        self.price("ITC.NS", 301.0, 300.0)
+        self.assertFalse(self.placed("BUY", 1)["after_hours"])
+        orders = self.client.get("/paper/orders", headers=self.h).json()["orders"]
+        self.assertEqual([o["after_hours"] for o in orders], [False, False, True])
+        self.assertEqual({h["symbol"]: h["qty"] for h in self.account()["holdings"]}["ITC.NS"], 2)
+
+    def test_world_shares_are_converted_at_the_live_exchange_rate(self):
+        self.price("AAPL", 200.0, 198.0, currency="USD", name="Apple Inc.", exchange="NasdaqGS")
+        q = self.quote(symbol="AAPL", qty="0.5")
+        self.assertEqual((q["kind"], q["tag"], q["unit"], q["currency"], q["native_price"], q["fx_rate"], q["price"]),
+                         ("world", "NasdaqGS", "share", "USD", 200.0, 90.0, 18_000.0))
+        self.assertIn("Liberalised Remittance Scheme", q["about"])
+        self.assertIn("Currency conversion", [i["label"] for i in q["charges"]["items"]])
+        o = self.placed("BUY", 0.5, "AAPL")                                     # ½ share × $200 × ₹90
+        fee = self.pt.charges("world", "BUY", 900_000)["total"]
+        self.assertEqual((o["qty"], o["currency"], o["price"], o["fx_rate"], o["price_inr"], o["value"], o["charges"]),
+                         (0.5, "USD", 200.0, 90.0, 18_000.0, 9000.0, fee / 100))
+        self.refused(self.order("BUY", "0.12345", "AAPL"), 422, "at most 4 decimal places for world shares")
+        self.prices["USDINR=X"] = paper_quote(92.0, 89.0, kind="CURRENCY")      # the rupee weakens: a gain in rupees
+        self.pt.clear_caches()
+        a = self.account()
+        h = a["holdings"][0]
+        self.assertEqual((h["symbol"], h["qty"], h["native_price"], h["avg_native"], h["avg_price"], h["price"], h["value"], h["pnl"]),
+                         ("AAPL", 0.5, 200.0, 200.0, 18_000.0, 18_400.0, 9200.0, 200.0))
+        self.assertEqual(h["day_change"], 200.0)                                # bought today: counted from the price paid
+        self.assertEqual(a["cash"], (100_000_000 - 900_000 - fee) / 100)
+        self.refused(self.order("SELL", 1, "AAPL"), 422, "You own 0.5 AAPL shares, so you can sell at most 0.5.")
+        self.pt.clear_caches()
+        del self.prices["USDINR=X"]                                             # no exchange rate: the last price paid
+        h = self.account()["holdings"][0]
+        self.assertEqual((h["price_ok"], h["price"], h["value"]), (False, 18_000.0, 9000.0))
+        self.refused(self.order("BUY", 1, "AAPL"), 422, "can't convert USD to rupees")
+
+    def test_crypto_forex_commodities_and_pence(self):
+        self.price("BTC-USD", 50_000.0, 49_000.0, currency="USD", kind="CRYPTOCURRENCY", name="Bitcoin USD")
+        self.price("EURINR=X", 98.5, 98.0, kind="CURRENCY", name="EUR/INR")
+        self.price("GC=F", 3600.0, 3590.0, currency="USD", kind="FUTURE", name="Gold")
+        self.price("VOD.L", 124.45, 120.0, currency="GBp", name="Vodafone", exchange="LSE")
+        self.price("GBPINR=X", 120.0, 118.0, kind="CURRENCY", name="GBP/INR")
+        expected = [("BTC-USD", "0.0015", "crypto", "BTC", 675_000), ("EURINR=X", "100.5", "forex", "EUR", 989_925),
+                    ("GC=F", "0.5", "commodity", "unit", 16_200_000), ("VOD.L", "10", "world", "share", 149_340)]
+        spent = 0
+        for symbol, qty, kind, unit, value in expected:
+            with self.subTest(symbol=symbol):
+                o = self.placed("BUY", qty, symbol)
+                fee = self.pt.charges(kind, "BUY", value)["total"]
+                self.assertEqual((o["kind"], o["unit"], o["value"], o["charges"]), (kind, unit, value / 100, fee / 100))
+                spent += value + fee
+        newest = self.client.get("/paper/orders", headers=self.h).json()["orders"][0]
+        self.assertEqual((newest["currency"], newest["price"]), ("GBP", 1.2445))   # pence shown as pounds
+        a = self.account()
+        self.assertEqual(a["cash"], (100_000_000 - spent) / 100)
+        self.assertEqual({h["symbol"]: h["tag"] for h in a["holdings"]}, {"BTC-USD": "Crypto", "EURINR=X": "Forex", "GC=F": "Commodity", "VOD.L": "LSE"})
+        self.assertEqual(sorted(h["unit"] for h in a["holdings"]), ["BTC", "EUR", "share", "unit"])
+        self.refused(self.order("BUY", "100.555", "EURINR=X"), 422, "at most 2 decimal places for forex")
+        self.refused(self.order("SELL", 1, "BTC-USD"), 422, "You own 0.0015 BTC (BTC-USD), so you can sell at most 0.0015.")
+        self.placed("SELL", "0.0015", "BTC-USD")
+        self.assertNotIn("BTC-USD", [h["symbol"] for h in self.account()["holdings"]])
 
     def test_yahoo_down(self):
-        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        self.placed("BUY", 10)
         self.pt.clear_caches()
         self.fetch.side_effect = OSError("network down")
         self.refused(self.order("BUY", 1), 503, "Couldn't get a price for ITC.NS")
@@ -1270,12 +1433,13 @@ class PaperApiTest(ApiTestCase):
         self.assertEqual((a["holdings"][0]["price"], a["holdings"][0]["price_ok"]), (300.0, False))
 
     def test_one_user_cannot_see_or_change_another_users_account(self):
-        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        self.placed("BUY", 10)
         other = {"Authorization": f"Bearer {self.register(f'q{id(self)}@example.com')['token']}"}
         b = self.account(other)
         self.assertEqual((b["cash"], b["holdings"], b["order_count"]), (1_000_000.0, [], 0))
         self.assertEqual(self.client.get("/paper/orders", headers=other).json()["orders"], [])
         self.refused(self.order("SELL", 10, h=other), 422, "You don't own any ITC.NS shares")
+        self.assertEqual(self.quote(h=other, symbol="ITC.NS", side="SELL", qty=1)["held"], 0)
         self.assertEqual(self.client.post("/paper/reset", headers=other).status_code, 200)
         a = self.account()
         self.assertEqual((a["holdings"][0]["qty"], a["order_count"]), (10, 1))
@@ -1306,18 +1470,19 @@ class PaperApiTest(ApiTestCase):
         self.at(FRI)
         self.prices["^NSEI"] = paper_quote(24_000.0, 23_900.0, at=FRI, kind="INDEX")
         self.price("ITC.NS", 290.0, 285.0)
-        self.assertEqual(self.order("BUY", 10).status_code, 200)
-        c1 = self.pt.charges("BUY", 290_000)["total"]
+        self.placed("BUY", 10)
+        c1 = self.pt.charges("india", "BUY", 290_000)["total"]
         self.at(MON)
         self.prices["^NSEI"] = paper_quote(24_100.0, 24_000.0, kind="INDEX")
         self.price("ITC.NS", 300.0, 292.0)                                       # Friday closed at ₹292
         a = self.account()
         self.assertEqual(a["holdings"][0]["day_change"], 80.0)                   # 10 × (300 − 292)
+        self.assertEqual(a["holdings"][0]["session_date"], "2026-12-21")
         self.assertEqual(a["day_change"], 80.0)
         before = 100_000_000 - 290_000 - c1 + 292_000
         self.assertEqual(a["day_change_pct"], round(8_000 / before * 100, 2))
-        self.assertEqual(self.order("BUY", 5).status_code, 200)                  # bought today at ₹300: no gain yet
-        c2 = self.pt.charges("BUY", 150_000)["total"]
+        self.placed("BUY", 5)                                                    # bought today at ₹300: no gain yet
+        c2 = self.pt.charges("india", "BUY", 150_000)["total"]
         a = self.account()
         self.assertEqual(a["holdings"][0]["day_change"], 80.0)
         self.assertEqual(a["day_change"], (8_000 - c2) / 100)
@@ -1329,18 +1494,23 @@ class PaperApiTest(ApiTestCase):
         self.at(FRI)
         self.prices["^NSEI"] = paper_quote(24_000.0, at=FRI, kind="INDEX")
         self.price("ITC.NS", 290.0, 285.0)
-        self.assertEqual(self.order("BUY", 10).status_code, 200)
-        c = self.pt.charges("BUY", 290_000)["total"]
+        self.price("AAPL", 200.0, 198.0, currency="USD", name="Apple Inc.")
+        self.placed("BUY", 10)
+        self.placed("BUY", 1, "AAPL")
+        c = self.pt.charges("india", "BUY", 290_000)["total"] + self.pt.charges("world", "BUY", 1_800_000)["total"]
         self.closes = {"^NSEI": {date(2026, 12, 16): 99.0, date(2026, 12, 17): 100.0, date(2026, 12, 18): 101.0, date(2026, 12, 21): 102.0},
-                       "ITC.NS": {date(2026, 12, 17): 288.0, date(2026, 12, 18): 292.0, date(2026, 12, 21): 300.0}}
+                       "ITC.NS": {date(2026, 12, 17): 288.0, date(2026, 12, 18): 292.0, date(2026, 12, 21): 300.0},
+                       "AAPL": {date(2026, 12, 17): 195.0, date(2026, 12, 18): 200.0, date(2026, 12, 21): 210.0},
+                       "USDINR=X": {date(2026, 12, 17): 89.0, date(2026, 12, 18): 90.0, date(2026, 12, 20): 90.5, date(2026, 12, 21): 91.0}}
         self.at(_ist(2026, 12, 21, 16))
         r = self.client.get("/paper/performance", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         p = r.json()
-        self.assertEqual(p["status"], "ok")
+        self.assertEqual((p["status"], p["partial"]), ("ok", False))
         self.assertEqual([(x["date"], x["nifty_pct"]) for x in p["points"]], [("2026-12-17", 0.0), ("2026-12-18", 1.0), ("2026-12-21", 2.0)])
-        fri = 100_000_000 - 290_000 - c + 292_000
-        mon = 100_000_000 - 290_000 - c + 300_000
+        cash = 100_000_000 - 290_000 - 1_800_000 - c
+        fri = cash + 292_000 + 200 * 90 * 100
+        mon = cash + 300_000 + 210 * 91 * 100
         self.assertEqual([x["value"] for x in p["points"]], [1_000_000.0, fri / 100, mon / 100])
         self.assertEqual(p["points"][2]["return_pct"], round((mon - 100_000_000) / 1_000_000, 2))
 
@@ -1350,33 +1520,28 @@ class PaperApiTest(ApiTestCase):
         self.assertEqual((p["status"], p["points"]), ("unavailable", []))
 
     def test_quote_estimate(self):
-        r = self.client.get("/paper/quote?symbol=itc.ns&side=BUY&qty=10", headers=self.h)
-        self.assertEqual(r.status_code, 200, r.text)
-        q = r.json()
-        fee = self.pt.charges("BUY", 300_000)["total"]
+        q = self.quote(symbol="itc.ns", side="BUY", qty=10)
+        fee = self.pt.charges("india", "BUY", 300_000)["total"]
         self.assertEqual((q["symbol"], q["price"], q["value"], q["charges"]["total"], q["total"]), ("ITC.NS", 300.0, 3000.0, fee / 100, (300_000 + fee) / 100))
+        self.assertEqual((q["kind"], q["tag"], q["unit"], q["decimals"], q["currency"], q["fx_rate"]), ("india", "NSE", "share", 0, "INR", 1.0))
         self.assertIn("Stamp duty", [i["label"] for i in q["charges"]["items"]])
-        self.assertEqual(q["max_qty"], self.pt.max_affordable(30_000, 100_000_000))
-        self.assertIsNone(q["problem"])
-        self.assertIn("Not enough virtual cash", self.client.get("/paper/quote?symbol=ITC.NS&qty=5000", headers=self.h).json()["problem"])
-        sell = self.client.get("/paper/quote?symbol=ITC.NS&side=SELL&qty=1", headers=self.h).json()
+        self.assertEqual(q["max_qty"], self.pt.max_affordable(30_000.0, 100_000_000, "india") // UNITS)
+        self.assertEqual((q["problem"], q["status"]["open"]), (None, True))
+        self.assertIn("Not enough virtual cash", self.quote(symbol="ITC.NS", qty=5000)["problem"])
+        sell = self.quote(symbol="ITC.NS", side="SELL", qty=1)
         self.assertIn("don't own any", sell["problem"])
         self.assertIn("DP charge", [i["label"] for i in sell["charges"]["items"]])
-        self.refused(self.client.get("/paper/quote?symbol=ITC.NS&qty=0", headers=self.h), 422, "at least 1 share")
-        self.refused(self.client.get("/paper/quote?symbol=AAPL", headers=self.h), 422, ".NS or .BO")
-        self.at(SUN)
-        self.price("ITC.NS", 300.0, 295.0, at=FRI)
-        q = self.client.get("/paper/quote?symbol=ITC.NS&qty=1", headers=self.h).json()  # costs can still be explored
-        self.assertFalse(q["market"]["open"])
-        self.assertIsNone(q["problem"])                                           # the page shows "NSE is closed" instead
-        self.at(MON)
-        self.price("ITC.NS", 300.0, 295.0, at=FRI)                                # open by the clock, but a holiday
-        q = self.client.get("/paper/quote?symbol=ITC.NS&qty=1", headers=self.h).json()
-        self.assertIn("no price for ITC.NS from today's session", q["problem"])
+        self.refused(self.client.get("/paper/quote?symbol=ITC.NS&qty=0", headers=self.h), 422, "more than 0")
+        self.refused(self.client.get("/paper/quote?symbol=%5ENSEI", headers=self.h), 422, "index")
+        self.price("BTC-USD", 50_000.0, 49_000.0, currency="USD", kind="CRYPTOCURRENCY", name="Bitcoin USD")
+        coin = self.quote(symbol="BTC-USD", qty="0.01")
+        self.assertEqual((coin["unit"], coin["decimals"], coin["price"], coin["value"]), ("BTC", 8, 4_500_000.0, 45_000.0))
+        self.assertGreater(coin["max_qty"], 0.2)                                  # parts of a coin
+        self.assertIn("30%", coin["about"])
 
     def test_ai_coach(self):
         self.refused(self.client.post("/paper/coach", headers=self.h), 422, "Place a few practice trades first")
-        self.assertEqual(self.order("BUY", 3000).status_code, 200)               # ~90% in one share
+        self.placed("BUY", 3000)                                                  # ~90% in one share
         ai = self.patch("complete", return_value="What went well\n• You started small.")
         r = self.client.post("/paper/coach", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
@@ -1387,21 +1552,45 @@ class PaperApiTest(ApiTestCase):
         self.assertTrue(all(main.learn.get_lesson(l["id"]) for l in review["lessons"]))
         prompt = ai.call_args[0][0][0]["content"]
         self.assertIn("Never tell them to buy, sell or hold", prompt)
+        self.assertIn("Share of the account by kind of asset: Indian shares 90.", prompt)
         self.client.post("/paper/coach", headers=self.h)
         self.assertEqual(ai.call_count, 1)                                        # same trades: the saved review
-        self.assertEqual(self.order("SELL", 10).status_code, 200)
+        self.placed("SELL", 10)
         self.client.post("/paper/coach", headers=self.h)
         self.assertEqual(ai.call_count, 2)
         ai.side_effect = self.pt.AINotConfigured()
-        self.assertEqual(self.order("SELL", 10).status_code, 200)
+        self.placed("SELL", 10)
         self.refused(self.client.post("/paper/coach", headers=self.h), 503, "AI coach is switched off")
 
     def test_tables_are_added_without_touching_existing_data(self):
-        self.assertEqual(self.order("BUY", 10).status_code, 200)
+        self.placed("BUY", 10)
         self.pt.init_tables()                                                     # a restart runs it again
         self.assertEqual(self.account()["holdings"][0]["qty"], 10)
         ok = self.client.post("/auth/login", json={"email": f"p{id(self)}@example.com", "password": "secret123"})
         self.assertEqual(ok.status_code, 200)
+
+    def test_orders_from_the_first_version_are_upgraded(self):
+        user_id = self.reg["user"]["id"]
+        self.account()
+        conn = self.pt.get_db()
+        c = conn.cursor()
+        c.execute("DROP TABLE paper_orders")
+        c.execute("""CREATE TABLE paper_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
+                     symbol TEXT NOT NULL, name TEXT NOT NULL, side TEXT NOT NULL, qty INTEGER NOT NULL, price_paise BIGINT NOT NULL,
+                     charges_paise BIGINT NOT NULL, created_at TEXT NOT NULL)""")
+        c.execute("CREATE INDEX paper_orders_user ON paper_orders (user_id, id)")
+        c.execute("INSERT INTO paper_orders (user_id, symbol, name, side, qty, price_paise, charges_paise, created_at) "
+                  "VALUES (?, 'ITC.NS', 'ITC Limited', 'BUY', 10, 30000, 711, '2026-12-21T04:00:00Z')", (user_id,))
+        conn.commit()
+        conn.close()
+        self.pt.init_tables()
+        h = self.account()["holdings"][0]
+        self.assertEqual((h["symbol"], h["qty"], h["avg_price"], h["kind"]), ("ITC.NS", 10, 300.0, "india"))
+        old = self.client.get("/paper/orders", headers=self.h).json()["orders"]
+        self.assertEqual([(o["qty"], o["price"], o["value"], o["charges"], o["after_hours"]) for o in old], [(10, 300.0, 3000.0, 7.11, False)])
+        self.assertEqual(self.placed("BUY", 1)["id"], old[0]["id"] + 1)
+        self.pt.init_tables()                                                     # nothing left to upgrade
+        self.assertEqual(self.account()["order_count"], 2)
 
 
 class NoAiKeyTest(ApiTestCase):

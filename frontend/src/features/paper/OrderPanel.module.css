@@ -1,0 +1,66 @@
+.panel { display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.title { font-size: 16px; font-weight: 700; }
+.sides button { font-size: 13px; font-weight: 600; padding: 6px 16px; }
+.sides button.buy[aria-pressed="true"] { background: var(--up); color: var(--on-grad); }
+.sides button.sell[aria-pressed="true"] { background: var(--down); color: var(--on-grad); }
+
+.search { position: relative; }
+.searchIcon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.searchInput { padding-left: 38px; }
+
+.quote { padding: 12px 14px; border-radius: 12px; background: var(--bg-sub); border: 1px solid var(--glass-b); min-height: 78px; }
+.quoteName { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.quoteName b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quotePrice { display: flex; align-items: baseline; gap: 10px; margin-top: 4px; }
+.quotePrice > :first-child { font-size: 22px; font-weight: 700; }
+.quotePrice > :last-child { font-size: 13px; font-weight: 600; }
+.tags { display: flex; gap: 4px; flex: none; }
+.quoteInr { font-size: 13px; color: var(--sub); margin-top: 2px; }
+.quoteAt { font-size: 11.5px; color: var(--sub); margin-top: 2px; }
+.status { display: flex; align-items: baseline; gap: 7px; margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--text); }
+.status :global(.live-dot) { flex: none; transform: translateY(-1px); }
+.about { margin-top: 6px; font-size: 12.5px; }
+.about summary { cursor: pointer; color: var(--sub); text-decoration: underline dotted; text-underline-offset: 3px; width: fit-content; }
+.about summary:hover { color: var(--text); }
+.about p { margin: 6px 0 0; color: var(--sub); line-height: 1.5; }
+.quoteLoading { display: flex; flex-direction: column; gap: 8px; }
+
+.qtyRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.qtyLabel { font-size: 13px; font-weight: 600; color: var(--sub); min-width: 64px; }
+.qtyBox { display: flex; align-items: center; gap: 6px; }
+.qtyBox .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.qty { width: 96px; text-align: center; padding: 9px 10px; }
+.max {
+  margin-left: auto; font: inherit; font-size: 12px; font-weight: 600; color: var(--accent); background: none;
+  border: 1px solid var(--accent-bd); border-radius: 999px; padding: 5px 11px; cursor: pointer;
+}
+.max:hover { background: var(--accent-bg); }
+.qtyHint { margin: -6px 0 0; font-size: 12px; color: var(--sub); }
+
+.sums { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 13.5px; }
+.sums > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.sums dt { color: var(--sub); }
+.sums dd { margin: 0; font-weight: 600; }
+.sums .total { border-top: 1px dashed var(--glass-b); padding-top: 8px; margin-top: 2px; font-size: 15px; }
+.sums .total dt { color: var(--text); font-weight: 600; }
+.sums .small { font-size: 12.5px; }
+.sums .small dd { font-weight: 500; color: var(--sub); }
+
+.charges summary { cursor: pointer; color: var(--sub); text-decoration: underline dotted; text-underline-offset: 3px; }
+.charges summary:hover { color: var(--text); }
+.charges ul { list-style: none; margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--bg-sub); display: flex; flex-direction: column; gap: 7px; width: min(300px, 70vw); }
+.charges li { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--text); }
+.charges li small { display: block; font-size: 11px; color: var(--sub); }
+
+.reason { margin: 0; }
+.review { width: 100%; padding: 12px 20px; font-size: 14px; }
+.review:disabled { cursor: not-allowed; opacity: 0.5; filter: saturate(0.4); }
+.virtual, .confirmNote { display: flex; align-items: center; justify-content: center; gap: 6px; margin: -4px 0 0; font-size: 12px; color: var(--sub); }
+.virtual svg, .confirmNote svg { color: var(--up); flex: none; }
+
+.confirmSums { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.confirmSums > div { display: flex; justify-content: space-between; gap: 12px; }
+.confirmSums dd { margin: 0; font-weight: 600; color: var(--text); }
+.confirmNote { justify-content: flex-start; margin-top: 10px; }
+.confirmWarn { margin: 0; }

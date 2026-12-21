@@ -1,0 +1,8 @@
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13px; color: var(--sub); margin-bottom: 8px; }
+.legend b { color: var(--text); font-weight: 600; margin-left: 2px; }
+.day { font-weight: 600; color: var(--text); min-width: 84px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+.you { background: var(--a1); }
+.nifty { background: repeating-linear-gradient(90deg, var(--sub) 0 4px, transparent 4px 7px); }
+.chart { height: 240px; }
+@media (max-width: 720px) { .chart { height: 200px; } }

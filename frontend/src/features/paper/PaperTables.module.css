@@ -1,0 +1,44 @@
+.wrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.table th, .table td { padding: 10px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--glass-b); }
+.table thead th { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sub); padding-top: 4px; }
+.table th:first-child, .table td:first-child { text-align: left; padding-left: 0; }
+.table tbody tr:last-child > * { border-bottom: 0; }
+.table td small { display: block; font-size: 11.5px; color: var(--sub); }
+.table td small.up { color: var(--up); }
+.table td small.down { color: var(--down); }
+.table td.up small, .table td.down small { color: inherit; opacity: 0.85; }
+.share { text-align: left !important; font-weight: 400; }
+.sym { font-weight: 600; color: var(--text); text-decoration: none; }
+a.sym:hover { color: var(--accent); text-decoration: underline; }
+.name { display: block; font-size: 11.5px; color: var(--sub); max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.stale { color: var(--warn); cursor: help; }
+.when { color: var(--sub); font-size: 12.5px; }
+.actions { display: flex; flex-direction: column; gap: 4px; align-items: stretch; padding-right: 0 !important; }
+.actions button {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 8px; cursor: pointer;
+  background: var(--glass); border: 1px solid var(--glass-b); color: var(--text);
+}
+.actions .buy:hover { border-color: var(--up-bd); color: var(--up); background: var(--up-bg); }
+.actions .sell:hover { border-color: var(--down-bd); color: var(--down); background: var(--down-bg); }
+.side { display: inline-block; min-width: 38px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin-right: 8px; }
+.sideBuy { color: color-mix(in srgb, var(--up) 72%, var(--text)); background: var(--up-bg); }
+.sideSell { color: color-mix(in srgb, var(--down) 80%, var(--text)); background: var(--down-bg); }
+.after { display: block; width: fit-content; margin-top: 3px; font-size: 10.5px; font-weight: 600; color: var(--sub); border: 1px solid var(--glass-b); border-radius: 999px; padding: 1px 7px; }
+.foot, .none { font-size: 12.5px; color: var(--sub); margin: 10px 0 0; }
+.none { margin: 4px 0; }
+.more { margin-top: 12px; font-size: 13px; padding: 8px 14px; }
+
+/* Phones: each row becomes a card with labelled values. */
+@media (max-width: 720px) {
+  .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .table, .table tbody, .table tr, .table th, .table td { display: block; }
+  .table tr { padding: 12px 0; border-bottom: 1px solid var(--glass-b); display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+  .table tbody tr:last-child { border-bottom: 0; }
+  .table th, .table td { border: 0; padding: 0; text-align: left; white-space: normal; }
+  .table .share { order: -1; grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .name { display: inline; max-width: none; }
+  .table td[data-label]::before { content: attr(data-label); display: block; font-family: var(--font); font-size: 11px; color: var(--sub); text-transform: uppercase; letter-spacing: 0.05em; }
+  .table .actions { display: flex; flex-direction: row; grid-column: 1 / -1; margin-top: 4px; }
+  .actions button { flex: 1; padding: 8px 11px; }
+}

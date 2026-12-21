@@ -179,6 +179,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 | 🔍 Screener · ⚖️ Compare · 📰 News | Filter by RSI/P/E/trend, compare two assets, market news | ✅ Live |
 | ⭐ Watchlist | Saved on your account, so it follows you across devices; live prices and each stock's next results or dividend date | ✅ Live |
 | 📅 Calendar | Results dates, dividends and splits for your watchlist and the Nifty 50 (Yahoo Finance), plus IPO dates. Month and list views, filters, and "Upcoming this week" on Home | ✅ Live |
+| 🎮 Paper trading | Practise with ₹10 lakh of virtual money: Indian and world shares, ETFs, mutual funds, crypto, forex and commodities at live prices, at any time (after-hours orders fill at the last price). Estimated charges, live exchange rates, holdings and P&L in rupees, a chart against the Nifty 50, and an AI coach that reviews your trades. Virtual money only, no real trades | ✅ Live |
 | 🧾 Tax Calculator | Old vs new regime for salaried individuals, tax year 2026-27 rules (standard deduction, 87A rebate with marginal relief, surcharge, cess) | ✅ Live |
 | 📈 SIP Planner | SIP returns and "how much per month for my target" | ✅ Live |
 | 📚 Learn | 19 short lessons in 5 tracks (money basics, investing, stock market, technical analysis, tax), each with a ₹ example and a quiz. Open without an account; progress saves when signed in. "Ask FinMate about this" opens the chat with the lesson as context | ✅ Live |
@@ -225,6 +226,7 @@ Finmate-ai/
 ├── learn.py             # Learn section: reads lessons/, scores quizzes, saves progress
 ├── events_calendar.py   # Calendar: Yahoo results/dividend/split dates + ipos.json
 ├── ipos.json            # IPO dates for the calendar, kept up to date by hand
+├── paper_trading.py     # Paper trading: virtual account, orders, charges, P&L, AI coach
 ├── lessons/             # Lesson content: tracks.json + one Markdown file per lesson
 ├── tests/               # Unit tests + offline API tests
 ├── requirements.txt     # Pinned backend dependencies
@@ -317,6 +319,27 @@ Yahoo Finance has no IPO data, and FinMate never scrapes NSE or BSE, so the cale
 
 Only `name`, `open` and `close` are required; leave out anything not announced yet. Add `symbol` once the stock lists, so "Analyse" works for it. The server picks up edits without a restart. An entry with a mistake is skipped and logged, and a missing file just shows no IPOs. Remove old IPOs now and then: anything more than a year old never shows.
 
+### Paper trading rules
+
+Paper trading is for practice only: virtual money, no broker, no payments, no real trades.
+
+- Each account starts with ₹10,00,000. "Start over" deletes the orders and resets the cash.
+- Anything Yahoo Finance prices can be traded: Indian shares and ETFs (`ITC.NS`, `NIFTYBEES.NS`), world shares and ETFs (`AAPL`, `VOD.L`, `SPY`), mutual funds, crypto (`BTC-USD`), forex pairs (`EURINR=X`) and commodity futures (`GC=F` for gold). Indices such as `^NSEI` can't be bought; the message suggests an index ETF instead.
+- The account stays in rupees. Prices in other currencies are converted at Yahoo's live exchange rate (`USDINR=X`, `GBPINR=X` and so on), so currency moves show up in the profit and loss. London prices in pence are converted to pounds first.
+- Indian shares trade in whole shares. Other assets can be bought in parts: up to 4 decimal places for world shares, 3 for funds and commodities, 8 for crypto and 2 for forex. The smallest order is ₹1.
+- Every order is a market order at Yahoo Finance's latest price, fetched by the server. A price sent by the browser is ignored.
+- Orders are accepted at any time, so you can practise whenever you like. When that asset's market is closed, the order fills at the last price and is marked "After hours"; a real order would wait for the market to open and could fill at a different price. Crypto trades all day, every day, and mutual funds are priced once a day.
+- Charges are rough estimates for each kind of asset, shown in the order panel, and come out of the virtual cash:
+  - Indian shares: delivery trades at a typical discount broker, with brokerage of 0.1% up to ₹20, 0.1% STT, NSE and SEBI fees, 0.015% stamp duty on buys, a ₹20 DP charge on sells and 18% GST on the fees.
+  - World shares: 0.25% brokerage plus GST, and about 1% for converting rupees to the share's currency and back.
+  - Mutual funds: 0.005% stamp duty on purchases, nothing on redemptions.
+  - Crypto: an exchange fee of about 0.2% plus GST.
+  - Forex: a spread of about 0.05%.
+  - Commodities: brokerage of 0.03% up to ₹20, 0.01% CTT on sells, and GST.
+
+  Real charges differ. Rates are in `paper_trading.py`.
+- Holdings use the average cost method. Cash is stored in paise and quantities in hundred-millionths, so balances add up exactly.
+
 ### Deployment
 
 - **Backend (Render):** `render.yaml` is included. Set `GROQ_API_KEY`, `JWT_SECRET`, `DATABASE_URL` (Postgres — Render's disk is wiped on redeploy, so SQLite loses users) and `PYTHON_VERSION=3.13`.
@@ -358,6 +381,7 @@ Full interactive docs: `http://localhost:8000/docs`.
 - [x] Tax calculator (old vs new regime, current rules) and SIP planner
 - [x] User accounts (JWT) with a watchlist synced across devices
 - [x] Automated tests
+- [x] Events calendar (results, dividends, splits, IPOs) and paper trading with virtual money, across Indian and world markets, crypto, forex and commodities
 - [ ] Password reset by email
 - [ ] Caching, rate limiting and faster AI responses
 - [ ] Portfolio tracker and real mutual fund data

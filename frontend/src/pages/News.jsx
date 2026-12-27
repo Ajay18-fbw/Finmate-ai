@@ -2,7 +2,7 @@ import { useState } from "react"
 import axios from "axios"
 import { ExternalLink, Search } from "lucide-react"
 import { EmptyState } from "../components/ui/EmptyState"
-import { API } from "../lib/api"
+import { API, errorText } from "../lib/api"
 import styles from "./News.module.css"
 
 // ─── NEWS PAGE ────────────────────────────────────────────────────
@@ -27,7 +27,7 @@ export function NewsPage() {
       const r = await axios.get(`${API}/news/${encodeURIComponent(s)}`)
       if (r.data.articles.length === 0) setError("No news found for this symbol. Try a different one.")
       setArticles(r.data.articles)
-    } catch { setError("Couldn't load news right now. Please try again.") }
+    } catch (err) { setError(errorText(err, "Couldn't load news right now. Please try again.")) }
     finally { setLoading(false) }
   }
 

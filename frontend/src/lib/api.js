@@ -3,6 +3,13 @@ import axios from "axios"
 // Backend address: set VITE_API_URL (see frontend/.env.example); falls back to local dev.
 export const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "")
 
+// Plain-English error from an API failure. The server's own message is used when it sent one.
+export function errorText(err, fallback = "Something went wrong. Please try again.") {
+  if (!err?.response) return "Couldn't reach the FinMate server. Check your internet connection and try again."
+  const detail = err.response.data?.detail
+  return typeof detail === "string" ? detail : fallback
+}
+
 // ─── Auth helpers ─────────────────────────────────────────────────
 export const getToken  = ()    => { try { return localStorage.getItem("fm-token") }  catch { return null } }
 export const setToken  = (t)   => { try { localStorage.setItem("fm-token", t) }      catch { /* best effort: ignore */ } }

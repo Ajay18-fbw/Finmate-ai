@@ -17,7 +17,9 @@ export function useCountUp(target, duration = 1600) {
     const t0 = performance.now()
     let id
     const step = (now) => {
-      const k = Math.min(1, (now - t0) / duration)
+      // The frame time can be a little earlier than t0 on the first frame; a
+      // negative k would push the number past its start (e.g. "₹-1,403").
+      const k = Math.min(1, Math.max(0, (now - t0) / duration))
       const v = start + (to - start) * (1 - Math.pow(1 - k, 3))
       from.current = v
       setValue(v)

@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv()  # before importing modules that read the environment
 
-from fastapi import FastAPI, HTTPException, Depends, Query
+from fastapi import FastAPI, HTTPException, Depends, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated, Any, Literal, Optional
@@ -26,7 +26,8 @@ from auth import (
     load_user_profile, save_user_profile, normalize_goal
 )
 from groq import APIError
-from ai_client import client, complete, reply_language, AINotConfigured, AI_OFF_MESSAGE, AI_ERROR_MESSAGE
+from ai_client import client, complete, reply_language, AIUnavailable, AI_OFF_MESSAGE, AI_ERROR_MESSAGE
+from rate_limit import ai_use, every_request, new_account, password_ok, password_try
 import yfinance as yf
 import logging, math, re
 from concurrent.futures import ThreadPoolExecutor
@@ -41,7 +42,7 @@ def server_error(message: str) -> HTTPException:
     logger.exception(message)
     return HTTPException(status_code=500, detail=message)
 
-app = FastAPI(title="FinMate AI", version="3.0")
+app = FastAPI(title="FinMate AI", version="3.0", dependencies=[Depends(every_request)])
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,6 +57,7 @@ def startup():
     conversations.init_tables()      # also moves each user's old single chat into a conversation
     learn.init_tables()
     paper_trading.init_tables()      # new tables only
+    market_summary.warm_up()
 
 def clean_data(obj):
     if isinstance(obj, dict):
@@ -149,11 +151,12 @@ class SipRequest(BaseModel):
 
 # ─── AUTH ─────────────────────────────────────────────────────────
 @app.post("/auth/register")
-def register(req: RegisterRequest):
+def register(req: RegisterRequest, request: Request):
     if len(req.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
     if len(req.name.strip()) < 2:
         raise HTTPException(status_code=400, detail="Name must be at least 2 characters")
+    new_account(request)
     conn = get_db()
     try:
         from auth import fetchone, USE_POSTGRES
@@ -195,13 +198,15 @@ def register(req: RegisterRequest):
 
 @app.post("/auth/login")
 def login(req: LoginRequest):
+    email = req.email.lower().strip()
+    password_try(email)
     conn = get_db()
     try:
         from auth import fetchone, USE_POSTGRES
-        email = req.email.lower().strip()
         user  = fetchone(conn, "SELECT * FROM users WHERE email = ?", (email,))
         if not user or not verify_password(req.password, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Invalid email or password")
+        password_ok(email)
         c = conn.cursor()
         if USE_POSTGRES:
             c.execute("UPDATE users SET last_login = NOW() WHERE id = %s", (user["id"],))
@@ -238,6 +243,7 @@ def change_password(req: ChangePasswordRequest, current_user: dict = Depends(get
     new_pw = req.new_password
     if len(new_pw) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    password_try(current_user["email"])
     conn = get_db()
     try:
         from auth import fetchone, USE_POSTGRES
@@ -246,6 +252,7 @@ def change_password(req: ChangePasswordRequest, current_user: dict = Depends(get
         # (A 401 here made the frontend log the user out.)
         if not user or not verify_password(old_pw, user["password_hash"]):
             raise HTTPException(status_code=400, detail="Current password is incorrect")
+        password_ok(current_user["email"])
         new_hash = hash_password(new_pw)
         c = conn.cursor()
         if USE_POSTGRES:
@@ -288,7 +295,7 @@ def search_stocks(query: str):
             logger.warning("yfinance search failed for %r", query, exc_info=True)
     return {"query": query, "results": results[:8]}
 
-@app.get("/analyze/{query:path}")
+@app.get("/analyze/{query:path}", dependencies=[Depends(ai_use())])
 def analyze_stock(query: str, trading_style: str = "swing"):
     try:
         symbol, company, how = resolve_symbol(query)
@@ -299,8 +306,8 @@ def analyze_stock(query: str, trading_style: str = "swing"):
         data            = clean_data(data)
         try:
             verdict, report = extract_verdict(generate_report(data, trading_style=trading_style))
-        except AINotConfigured:
-            verdict, report = None, AI_OFF_MESSAGE
+        except AIUnavailable as e:
+            verdict, report = None, str(e)
         mkt_status      = get_market_status(data.get("asset_type", "stock"), symbol)
         data["market_status"] = mkt_status
         return {
@@ -349,7 +356,7 @@ def tax_facts(monthly_salary: int) -> str:
             "80C/80D investments only reduce tax under the old regime.\n")
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(ai_use())])
 def chat(req: ChatRequest, current_user: dict = Depends(get_current_user)):
     uid = current_user["user_id"]
     try:
@@ -437,8 +444,8 @@ tickers and tax section numbers (80C, 80D) as they are.
             raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND)
         return {"success": True, "reply": reply, "conversation_id": conv["id"], "title": conv["title"],
                 "created": created, "updated_at": conv["updated_at"]}
-    except AINotConfigured:
-        raise HTTPException(status_code=503, detail=AI_OFF_MESSAGE)
+    except AIUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except APIError:
         logger.exception("Groq call failed in /chat")
         raise HTTPException(status_code=503, detail=AI_ERROR_MESSAGE)
@@ -615,7 +622,7 @@ def paper_reset(current_user: dict = Depends(get_current_user)):
 def paper_performance(current_user: dict = Depends(get_current_user)):
     return {"success": True, **paper(paper_trading.performance, current_user["user_id"])}
 
-@app.post("/paper/coach")
+@app.post("/paper/coach", dependencies=[Depends(ai_use())])
 def paper_coach(current_user: dict = Depends(get_current_user)):
     return {"success": True, **paper(paper_trading.coach, current_user["user_id"])}
 
@@ -791,7 +798,7 @@ def get_market_summary():
         raise server_error("Market summary is unavailable right now.")
     return {"success": True, **data, "stale": stale, "market": get_market_status("stock", "^NSEI")}
 
-@app.get("/news/{symbol:path}")
+@app.get("/news/{symbol:path}", dependencies=[Depends(ai_use(6))])   # one AI call per headline
 def get_news(symbol: str):
     try:
         import feedparser, urllib.parse, datetime
@@ -854,11 +861,11 @@ def get_news(symbol: str):
 
 # Query-param form (/compare?sym1=..&sym2=..) handles symbols that contain "/".
 # The path form stays for existing links.
-@app.get("/compare")
+@app.get("/compare", dependencies=[Depends(ai_use())])
 def compare_stocks_query(sym1: str, sym2: str):
     return compare_stocks(sym1, sym2)
 
-@app.get("/compare/{sym1}/{sym2}")
+@app.get("/compare/{sym1}/{sym2}", dependencies=[Depends(ai_use())])
 def compare_stocks(sym1: str, sym2: str):
     try:
         results = {}
@@ -883,7 +890,10 @@ def compare_stocks(sym1: str, sym2: str):
         if client is None:
             return {"success": True, "sym1": results[sym1], "sym2": results[sym2],
                     "verdict": AI_OFF_MESSAGE, "winner": None}
-        verdict = complete([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.6)
+        try:
+            verdict = complete([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.6)
+        except AIUnavailable as e:
+            return {"success": True, "sym1": results[sym1], "sym2": results[sym2], "verdict": str(e), "winner": None}
         winner  = None
         vl      = verdict.lower()
         if "winner:" in vl:

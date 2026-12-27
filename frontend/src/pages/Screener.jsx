@@ -5,7 +5,7 @@ import { ChevronRight, LayoutGrid, List, RotateCcw } from "lucide-react"
 import { Heatmap } from "../components/charts/Heatmap"
 import { EmptyState } from "../components/ui/EmptyState"
 import { useTilt } from "../hooks/useTilt"
-import { API } from "../lib/api"
+import { API, errorText } from "../lib/api"
 import { currencySymbol } from "../lib/format"
 import styles from "./Screener.module.css"
 
@@ -86,7 +86,7 @@ export function ScreenerPage() {
       const r = await axios.get(`${API}/screener?${params}`)
       setResults(r.data.results)
       setScreened(r.data.screened)
-    } catch { setError("The screener couldn't run right now. Please try again.") }
+    } catch (err) { setError(errorText(err, "The screener couldn't run right now. Please try again.")) }
     finally { setLoading(false) }
   }
   const reset = () => { setFilters(DEFAULTS); setResults([]); setRan(false); setError("") }

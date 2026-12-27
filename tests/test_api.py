@@ -3,6 +3,9 @@
 yfinance and stock_data are replaced with small fakes (no Yahoo calls, and no
 pandas needed), the Groq calls are patched, and the SQLite database lives in a
 temporary folder. Skipped when the backend packages are not installed.
+
+To run them on Postgres instead, set TEST_DATABASE_URL to any Postgres address. The tests
+work in a new schema of their own and drop it at the end; other data there is not touched.
 """
 import json
 import logging
@@ -51,6 +54,38 @@ main = None
 _saved = {}
 
 
+def make_test_schema():
+    """A new, empty schema on TEST_DATABASE_URL. Returns the address that uses it, or "" for SQLite."""
+    url = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if not url:
+        return ""
+    import uuid
+    import psycopg2
+    schema = f"finmate_test_{uuid.uuid4().hex[:12]}"
+
+    def run(statement):
+        conn = psycopg2.connect(url)
+        conn.autocommit = True
+        conn.cursor().execute(statement)
+        conn.close()
+    run(f"CREATE SCHEMA {schema}")
+    _saved["drop_schema"] = lambda: run(f"DROP SCHEMA {schema} CASCADE")
+    return url + ("&" if "?" in url else "?") + f"options=-csearch_path%3D{schema}"
+
+
+def sql(statement, params=()):
+    """Run one statement on the test database, SQLite or Postgres. Returns the first value, if any."""
+    conn = main.get_db()
+    try:
+        c = conn.cursor()
+        c.execute(statement.replace("?", "%s") if main.conversations.USE_POSTGRES else statement, params)
+        row = c.fetchone() if c.description else None
+        conn.commit()
+        return list(dict(row).values())[0] if row else None
+    finally:
+        conn.close()
+
+
 def setUpModule():
     global main
     if TestClient is None:
@@ -60,7 +95,8 @@ def setUpModule():
     os.chdir(_saved["tmp"].name)                       # finmate.db is created here
     _saved["env"] = mock.patch.dict(os.environ, {
         "JWT_SECRET": "test-secret-" + "x" * 40,
-        "DATABASE_URL": "",                            # force SQLite
+        "DATABASE_URL": make_test_schema(),            # SQLite, unless TEST_DATABASE_URL is set
+        "AI_DAILY_LIMIT": "",
         "GROQ_API_KEY": "test-key",
         "GROQ_MODEL": "",                              # the default model, whatever .env says
     })
@@ -69,7 +105,7 @@ def setUpModule():
     fake_sd = types.ModuleType("stock_data"); fake_sd.get_stock_data = fake_get_stock_data
     _saved["mods"] = mock.patch.dict(sys.modules, {"yfinance": fake_yf, "stock_data": fake_sd})
     _saved["mods"].start()
-    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn", "events_calendar", "paper_trading"):  # import fresh under the fakes
+    for name in ("main", "auth", "ai_report", "ai_client", "market_summary", "conversations", "learn", "events_calendar", "paper_trading", "rate_limit"):  # import fresh under the fakes
         sys.modules.pop(name, None)
     import main as m
     main = m
@@ -83,10 +119,16 @@ def tearDownModule():
         _saved["env"].stop()
         os.chdir(_saved["cwd"])
         _saved["tmp"].cleanup()
+    if "drop_schema" in _saved:
+        _saved["drop_schema"]()
 
 
 class ApiTestCase(unittest.TestCase):
     def setUp(self):
+        sys.modules["rate_limit"].limiter.reset()      # every test starts with full limits
+        self.real_warm_up = main.market_summary.warm_up
+        p = mock.patch.object(main.market_summary, "warm_up")   # startup must not call Yahoo
+        self.warm_up = p.start(); self.addCleanup(p.stop)
         self.client = TestClient(main.app)
         self.client.__enter__()                        # runs startup -> init_db
         self.addCleanup(self.client.__exit__, None, None, None)
@@ -149,6 +191,10 @@ class CalculatorApiTest(ApiTestCase):
 
 class MarketApiTest(ApiTestCase):
     REPORT = "Analysis text.\nFINAL_VERDICT: SELL"
+
+    def setUp(self):
+        super().setUp()
+        self.client.headers["Authorization"] = f"Bearer {self.register(f'k{id(self)}@example.com')['token']}"
 
     def test_analyze_slash_symbol_reads_verdict(self):
         with mock.patch.object(main, "generate_report", return_value=self.REPORT):
@@ -430,12 +476,7 @@ class ConversationApiTest(ApiTestCase):
     def test_deleting_a_chat_deletes_its_messages(self):
         cid = self.chat("Something private").json()["conversation_id"]
         self.client.delete(f"/conversations/{cid}", headers=self.h)
-        conn = main.get_db()
-        try:
-            left = conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (cid,)).fetchone()[0]
-        finally:
-            conn.close()
-        self.assertEqual(left, 0)
+        self.assertEqual(sql("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (cid,)), 0)
 
     def test_bad_input_is_rejected(self):
         cid = self.client.post("/conversations", headers=self.h).json()["conversation"]["id"]
@@ -495,19 +536,10 @@ class ConversationApiTest(ApiTestCase):
         self.assertEqual(self.client.get("/chat/history", headers=self.h).json()["messages"][0]["content"], "First chat")
 
     def old_chat_of(self, user_id):
-        conn = main.get_db()
-        try:
-            return conn.execute("SELECT conversation FROM user_profiles WHERE user_id = ?", (user_id,)).fetchone()[0]
-        finally:
-            conn.close()
+        return sql("SELECT conversation FROM user_profiles WHERE user_id = ?", (user_id,))
 
     def write_old_chat(self, user_id, value):
-        conn = main.get_db()
-        try:
-            conn.execute("UPDATE user_profiles SET conversation = ? WHERE user_id = ?", (value, user_id))
-            conn.commit()
-        finally:
-            conn.close()
+        sql("UPDATE user_profiles SET conversation = ? WHERE user_id = ?", (value, user_id))
 
     def test_old_chat_moves_into_earlier_chat_once(self):
         import json
@@ -672,11 +704,7 @@ class LearnApiTest(ApiTestCase):
         return r.json()
 
     def saved_rows(self):
-        conn = main.learn.get_db()
-        try:
-            return conn.execute("SELECT COUNT(*) FROM lesson_progress").fetchone()[0]
-        finally:
-            conn.close()
+        return sql("SELECT COUNT(*) FROM lesson_progress")
 
     def new_rows(self):
         return self.saved_rows() - self.rows_before
@@ -1572,17 +1600,15 @@ class PaperApiTest(ApiTestCase):
     def test_orders_from_the_first_version_are_upgraded(self):
         user_id = self.reg["user"]["id"]
         self.account()
-        conn = self.pt.get_db()
-        c = conn.cursor()
-        c.execute("DROP TABLE paper_orders")
-        c.execute("""CREATE TABLE paper_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
+        key = "SERIAL PRIMARY KEY" if self.pt.USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        when = "TIMESTAMPTZ" if self.pt.USE_POSTGRES else "TEXT"
+        sql("DROP TABLE paper_orders")
+        sql(f"""CREATE TABLE paper_orders (id {key}, user_id INTEGER NOT NULL REFERENCES users(id),
                      symbol TEXT NOT NULL, name TEXT NOT NULL, side TEXT NOT NULL, qty INTEGER NOT NULL, price_paise BIGINT NOT NULL,
-                     charges_paise BIGINT NOT NULL, created_at TEXT NOT NULL)""")
-        c.execute("CREATE INDEX paper_orders_user ON paper_orders (user_id, id)")
-        c.execute("INSERT INTO paper_orders (user_id, symbol, name, side, qty, price_paise, charges_paise, created_at) "
+                     charges_paise BIGINT NOT NULL, created_at {when} NOT NULL)""")
+        sql("CREATE INDEX paper_orders_user ON paper_orders (user_id, id)")
+        sql("INSERT INTO paper_orders (user_id, symbol, name, side, qty, price_paise, charges_paise, created_at) "
                   "VALUES (?, 'ITC.NS', 'ITC Limited', 'BUY', 10, 30000, 711, '2026-12-21T04:00:00Z')", (user_id,))
-        conn.commit()
-        conn.close()
         self.pt.init_tables()
         h = self.account()["holdings"][0]
         self.assertEqual((h["symbol"], h["qty"], h["avg_price"], h["kind"]), ("ITC.NS", 10, 300.0, "india"))
@@ -1608,6 +1634,7 @@ class NoAiKeyTest(ApiTestCase):
         self.assertIn("GROQ_API_KEY", r.json()["detail"])
 
     def test_market_data_still_works(self):
+        self.client.headers["Authorization"] = f"Bearer {self.register(f'o{id(self)}@example.com')['token']}"
         a = self.client.get("/analyze/TCS.NS").json()
         self.assertEqual((a["data"]["current_price"], a["verdict"]), (3400.0, None))
         self.assertIn("GROQ_API_KEY", a["report"])
@@ -1649,14 +1676,20 @@ class MarketSummaryTest(ApiTestCase):
         p_fetch = mock.patch.object(self.ms, "fetch_closes", return_value=fake_closes())
         p_ai = mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply(self.NOTE))
         self.fetch, self.create = p_fetch.start(), p_ai.start()
+        self.fetch_patch = p_fetch
         self.addCleanup(p_fetch.stop); self.addCleanup(p_ai.stop)
 
     def reset(self):
         self.ms._cache.update(at=0.0, data=None, key=None)
 
     def get(self, **kw):
+        """The summary with its AI note, as Home has it after asking again for a note still being written."""
         r = self.client.get("/market/summary", **kw)
+        if r.status_code == 200 and r.json()["summary_pending"]:
+            self.ms._note.join(5)
+            r = self.client.get("/market/summary", **kw)
         self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(r.json()["summary_pending"])
         return r.json()
 
     def age_cache(self, seconds):
@@ -1686,6 +1719,55 @@ class MarketSummaryTest(ApiTestCase):
     def test_public_endpoint_ignores_a_bad_token(self):
         # A stale token must not get a 401 here: the app would log the user out for it.
         self.assertTrue(self.get(headers={"Authorization": "Bearer junk"})["success"])
+
+    def test_numbers_dont_wait_for_the_ai_note(self):
+        writing = threading.Event()
+        self.addCleanup(writing.set)
+        self.create.side_effect = lambda **kw: writing.wait(5) and ai_reply(self.NOTE)
+        first = self.client.get("/market/summary").json()     # answers while the note is being written
+        self.assertEqual((len(first["indices"]), first["summary"], first["summary_error"], first["summary_pending"]), (3, None, None, True))
+        self.assertTrue(self.client.get("/market/summary").json()["summary_pending"])
+        writing.set()
+        self.assertEqual(self.get()["summary"]["text"], self.NOTE)
+        self.assertEqual((self.fetch.call_count, self.create.call_count), (1, 1))
+
+    def test_a_late_note_never_lands_on_newer_numbers(self):
+        writing = threading.Event()
+        self.addCleanup(writing.set)
+        self.create.side_effect = lambda **kw: writing.wait(5) and ai_reply("Old note.")
+        self.client.get("/market/summary")
+        late = self.ms._note
+        self.ms._cache.update(at=self.ms.time.time(), key="newer", data={"summary": {"text": "New note."}})
+        writing.set(); late.join(5)
+        self.assertEqual(self.ms._cache["data"]["summary"]["text"], "New note.")
+
+    def test_missing_prices_are_asked_for_once_more(self):
+        self.fetch_patch.stop()
+        with mock.patch.object(self.ms, "_download", side_effect=[{"A": series(1)}, {"B": series(2)}]) as download:
+            self.assertEqual(set(self.ms.fetch_closes(["A", "B", "C"])), {"A", "B"})
+        self.assertEqual([c.args[0] for c in download.call_args_list], [["A", "B", "C"], ["B", "C"]])
+        with mock.patch.object(self.ms, "_download", return_value={}) as download:      # Yahoo is down: don't insist
+            self.assertEqual(self.ms.fetch_closes(["A", "B"]), {})
+        self.assertEqual(download.call_count, 1)
+
+    def test_the_first_copy_loads_at_startup(self):
+        self.warm_up.assert_called_once()                 # the app's startup asks for it
+        self.real_warm_up()
+        self.ms._bg.join(5)
+        self.assertEqual(self.fetch.call_count, 1)        # loaded before anyone visits
+        self.assertEqual(self.get()["summary"]["text"], self.NOTE)
+        self.real_warm_up()                               # already loaded: nothing to do
+        self.ms._bg.join(5)
+        self.assertEqual((self.fetch.call_count, self.create.call_count), (1, 1))
+
+    def test_startup_survives_yahoo_being_down(self):
+        self.fetch.side_effect = RuntimeError("timeout")
+        self.real_warm_up()
+        self.ms._bg.join(5)
+        self.assertIsNone(self.ms._cache["data"])
+        self.fetch.side_effect = None
+        self.assertEqual(len(self.get()["indices"]), 3)   # the first visitor's request tries again
+        self.assertEqual(self.fetch.call_count, 2)
 
     def test_cached_for_five_minutes(self):
         self.get(); self.get()
@@ -1742,12 +1824,150 @@ class MarketSummaryTest(ApiTestCase):
         self.assertIn("GROQ_API_KEY", j["summary_error"])
 
 
+class UsageLimitTest(ApiTestCase):
+    """Limits that protect the AI quota, passwords and the server (rate_limit.py, ai_client.py)."""
+    def setUp(self):
+        super().setUp()
+        self.rl, self.ai = sys.modules["rate_limit"], sys.modules["ai_client"]
+        self.h = self.sign_in(f"u{id(self)}@example.com")
+
+    def sign_in(self, email):
+        return {"Authorization": f"Bearer {self.register(email)['token']}"}
+
+    def rules(self, name, rules):
+        p = mock.patch.object(self.rl, name, rules)
+        p.start(); self.addCleanup(p.stop)
+
+    def later(self, seconds):
+        real = self.rl.time.monotonic
+        return mock.patch.object(self.rl.time, "monotonic", lambda: real() + seconds)
+
+    def compare(self, h=None):
+        with mock.patch.object(main.client.chat.completions, "create", return_value=ai_reply("WINNER: TCS")) as create:
+            return self.client.get("/compare", params={"sym1": "TCS.NS", "sym2": "USD/INR"}, headers=h or self.h), create
+
+    def test_ai_endpoints_need_a_login_and_dont_reach_the_ai_without_one(self):
+        with mock.patch.object(main.client.chat.completions, "create") as create:
+            for path in ("/analyze/TCS.NS", "/news/TCS.NS", "/compare?sym1=TCS.NS&sym2=INFY.NS", "/compare/TCS.NS/INFY.NS"):
+                self.assertEqual(self.client.get(path).status_code, 401, path)
+                self.assertEqual(self.client.get(path, headers={"Authorization": "Bearer junk"}).status_code, 401, path)
+            self.assertEqual(self.client.post("/chat", json={"message": "hi"}).status_code, 401)
+            self.assertEqual(self.client.post("/paper/coach").status_code, 401)
+        create.assert_not_called()
+
+    def test_each_person_has_their_own_ai_limit(self):
+        self.rules("AI", [(2, 60), (100, self.rl.DAY)])
+        self.assertEqual([self.compare()[0].status_code for _ in range(2)], [200, 200])
+        r, create = self.compare()
+        self.assertEqual(r.status_code, 429)
+        self.assertRegex(r.json()["detail"], r"^That's a lot of AI requests at once\. Please wait \d+ seconds and try again\.$")
+        self.assertTrue(0 < int(r.headers["Retry-After"]) <= 60)
+        create.assert_not_called()                                        # a refused request costs nothing
+        self.assertEqual(self.client.post("/chat", headers=self.h, json={"message": "hi"}).status_code, 429)   # one shared limit
+        self.assertEqual(self.client.get("/goals", headers=self.h).status_code, 200)                         # the rest still works
+        self.assertEqual(self.compare(self.sign_in(f"v{id(self)}@example.com"))[0].status_code, 200)         # someone else
+        with self.later(61):
+            self.assertEqual(self.compare()[0].status_code, 200)
+
+    def test_the_daily_limit_says_when_to_come_back(self):
+        self.rules("AI", [(100, 60), (1, self.rl.DAY)])
+        self.assertEqual(self.compare()[0].status_code, 200)
+        self.assertEqual(self.compare()[0].json()["detail"],
+                         "You've used all of today's AI requests. Please try again in 24 hours.")
+        with self.later(self.rl.DAY + 1):
+            self.assertEqual(self.compare()[0].status_code, 200)
+
+    def test_news_counts_one_call_per_headline(self):
+        self.rules("AI", [(11, 60)])
+        feed = types.ModuleType("feedparser")
+        feed.parse = lambda url: types.SimpleNamespace(entries=[])
+        with mock.patch.dict(sys.modules, {"feedparser": feed}):
+            self.assertEqual([self.client.get("/news/TCS.NS", headers=self.h).status_code for _ in range(2)], [200, 429])
+
+    def test_the_whole_site_has_an_ai_limit(self):
+        with mock.patch.object(self.ai, "DAILY_LIMIT", 1):
+            self.assertEqual(self.compare()[0].json()["winner"], "TCS")
+            r, create = self.compare(self.sign_in(f"w{id(self)}@example.com"))      # another account doesn't get round it
+            create.assert_not_called()
+            self.assertEqual((r.status_code, r.json()["verdict"], r.json()["winner"]), (200, self.ai.AI_LIMIT_MESSAGE, None))
+            a = self.client.get("/analyze/TCS.NS", headers=self.h).json()           # prices still come through
+            self.assertEqual((a["data"]["current_price"], a["report"], a["verdict"]), (3400.0, self.ai.AI_LIMIT_MESSAGE, None))
+            c = self.client.post("/chat", headers=self.h, json={"message": "hi"})
+            self.assertEqual((c.status_code, c.json()["detail"]), (503, self.ai.AI_LIMIT_MESSAGE))
+
+    def test_site_limit_setting(self):
+        self.assertEqual([self.ai._daily_limit(t) for t in ("", " 250 ", "0", "-5", "lots")], [1000, 250, 0, 1000, 1000])
+        with mock.patch.object(self.ai, "DAILY_LIMIT", 0):                          # 0: no limit
+            self.assertEqual([self.compare()[0].status_code for _ in range(3)], [200] * 3)
+
+    def test_password_guessing_is_stopped_per_email(self):
+        self.rules("PASSWORD_TRY", [(3, 900)])
+        email = f"u{id(self)}@example.com"
+        login = lambda password, who=email, **kw: self.client.post("/auth/login", json={"email": who, "password": password}, **kw)
+        self.assertEqual([login("wrong-1").status_code, login("wrong-2").status_code], [401, 401])
+        self.assertEqual(login("secret123").status_code, 200)                       # the right password clears the count
+        self.assertEqual([login("wrong").status_code for _ in range(3)], [401] * 3)
+        r = login("secret123", headers={"X-Forwarded-For": "203.0.113.9"}, who=email.upper() + " ")   # a new address doesn't help
+        self.assertEqual(r.status_code, 429)
+        self.assertRegex(r.json()["detail"], r"^Too many tries\. Please wait \d+ minutes and try again\.$")
+        self.assertEqual(login("nope", who="nobody@example.com").status_code, 401)  # other emails are unaffected
+        change = self.client.post("/auth/change-password", headers=self.h, json={"old_password": "x", "new_password": "newpass99"})
+        self.assertEqual(change.status_code, 429)
+        with self.later(901):
+            self.assertEqual(login("secret123").status_code, 200)
+
+    def test_new_accounts_are_limited(self):
+        self.rl.limiter.reset()
+        self.rules("REGISTER", [(1, 3600)])
+        self.register(f"x{id(self)}@example.com")
+        r = self.client.post("/auth/register", json={"name": "Two", "email": f"y{id(self)}@example.com", "password": "secret123"})
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("Too many new accounts from this network", r.json()["detail"])
+
+    def test_every_endpoint_has_a_light_limit_per_person(self):
+        self.rl.limiter.reset()
+        self.rules("EVERY_REQUEST", [(2, 60)])
+        self.assertEqual([self.client.get("/learn/tracks").status_code for _ in range(3)], [200, 200, 429])
+        self.assertEqual(self.client.get("/learn/tracks", headers=self.h).status_code, 200)   # signed in: counted apart
+        r = self.client.get("/learn/tracks", headers={"Origin": "https://finmate.example"})
+        self.assertEqual((r.status_code, r.headers["access-control-allow-origin"]), (429, "*"))   # the website can read it
+
+    def test_used_up_windows_are_forgotten(self):
+        limiter = self.rl.Limiter()
+        limiter.use("a", [(5, 60)]); limiter.use("b", [(5, self.rl.DAY)])
+        with self.later(120):
+            limiter.use("c", [(5, 60)])
+            self.assertEqual(set(limiter._uses), {"b", "c"})
+
+    def test_many_requests_at_once_cant_slip_past(self):
+        limiter, allowed = self.rl.Limiter(), []
+        threads = [threading.Thread(target=lambda: allowed.append(limiter.use("k", [(10, 60)]) is None)) for _ in range(40)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(allowed.count(True), 10)
+
+    def test_waits_read_naturally(self):
+        self.assertEqual([self.rl.wait_text(s) for s in (0.2, 1, 45, 60, 61, 899, 3600, 3601, 86399)],
+                         ["1 second", "1 second", "45 seconds", "60 seconds", "2 minutes", "15 minutes", "60 minutes", "2 hours", "24 hours"])
+
+
 class StartupSafetyTest(unittest.TestCase):
-    def run_auth_import(self, secret):
-        env = dict(os.environ, JWT_SECRET=secret, DATABASE_URL="", PYTHONDONTWRITEBYTECODE="1")
+    def run_auth_import(self, secret, database_url=""):
+        env = dict(os.environ, JWT_SECRET=secret, DATABASE_URL=database_url, PYTHONDONTWRITEBYTECODE="1")
         with tempfile.TemporaryDirectory() as tmp:
-            return subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {REPO!r}); import auth"],
-                                  cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
+            return subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {REPO!r}); import auth; print(auth.USE_POSTGRES)"],
+                                  cwd=tmp, env=dict(env, PYTHONIOENCODING="utf-8"), capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+    def test_both_postgres_addresses_work_and_others_stop_the_start(self):
+        if TestClient is None:
+            self.skipTest("fastapi not installed")
+        for url, postgres in (("postgresql://u:p@db/x", "True"), (" postgres://u:p@db/x\n", "True"), ("  ", "False")):
+            p = self.run_auth_import("s" * 48, url)
+            self.assertEqual((p.returncode, p.stdout.split()[-1:]), (0, [postgres]), p.stderr)
+        p = self.run_auth_import("s" * 48, "mysql://user:hidden-pw@db/x")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("DATABASE_URL must start with", p.stderr)
+        self.assertNotIn("hidden-pw", p.stderr)
 
     def test_refuses_missing_or_old_public_secret(self):
         if TestClient is None:

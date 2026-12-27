@@ -55,9 +55,4 @@ export const todayIst = () => new Date().toLocaleDateString("en-CA", IST)
 // "today", or "on Fri" when a market's latest session was an earlier day
 export const dayWord = (ymd) => (!ymd || ymd === todayIst() ? "today" : `on ${shortDay(ymd).split(",")[0].split(" ")[0]}`)
 
-// Plain-English error from an API failure.
-export function errorText(err, fallback = "Something went wrong. Please try again.") {
-  if (!err?.response) return "Couldn't reach the FinMate server. Check your internet connection and try again."
-  const detail = err.response.data?.detail
-  return typeof detail === "string" ? detail : fallback
-}
+export { errorText } from "../../lib/api"

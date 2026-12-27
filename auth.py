@@ -26,16 +26,21 @@ if len(SECRET_KEY) < 32:
 
 ALGORITHM                = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
-DATABASE_URL             = os.getenv("DATABASE_URL", "")
+DATABASE_URL             = os.getenv("DATABASE_URL", "").strip()
 DB_FILE                  = "finmate.db"
 
 bearer       = HTTPBearer(auto_error=False)
-USE_POSTGRES = bool(DATABASE_URL and DATABASE_URL.startswith("postgresql"))
+# Hosts write the address either way. Anything else stops the start: quietly using the SQLite
+# file instead would lose every account at the host's next deploy.
+USE_POSTGRES = DATABASE_URL.startswith(("postgresql://", "postgres://"))
+if DATABASE_URL and not USE_POSTGRES:
+    raise RuntimeError('DATABASE_URL must start with "postgresql://" or "postgres://" '
+                       "(leave it empty to use a local SQLite file).")
 
 if USE_POSTGRES:
     import psycopg2
     import psycopg2.extras
-    print("✓ Using PostgreSQL (Supabase)")
+    print("✓ Using PostgreSQL")
 else:
     import sqlite3
     print("✓ Using SQLite (local dev)")
@@ -43,9 +48,10 @@ else:
 # ─── DB Connection ────────────────────────────────────────────────
 def get_db():
     if USE_POSTGRES:
-        conn = psycopg2.connect(DATABASE_URL, sslmode="require",
-                                cursor_factory=psycopg2.extras.RealDictCursor)
-        return conn
+        # Encrypted unless the address itself says otherwise (?sslmode=disable, for a local database).
+        ssl = {} if "sslmode=" in DATABASE_URL else {"sslmode": "require"}
+        return psycopg2.connect(DATABASE_URL, connect_timeout=10,
+                                cursor_factory=psycopg2.extras.RealDictCursor, **ssl)
     else:
         conn = sqlite3.connect(DB_FILE)
         conn.row_factory = sqlite3.Row

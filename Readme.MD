@@ -216,6 +216,7 @@ ChatGPT would suggest: "Consider a Roth IRA..."
 Finmate-ai/
 ├── main.py              # FastAPI app: all API routes
 ├── auth.py              # Database setup, users, JWT, saved profiles
+├── rate_limit.py        # Usage limits: AI calls, password tries, sign-ups, all requests
 ├── stock_data.py        # Market data + technical indicators (yfinance)
 ├── ai_report.py         # AI stock report prompts (Groq)
 ├── symbols.py           # Name → ticker lookup ("reliance" → RELIANCE.NS)
@@ -268,6 +269,7 @@ Copy `.env.example` to `.env` and fill it in:
 GROQ_API_KEY=your_groq_api_key_here      # free at https://console.groq.com
 JWT_SECRET=a_long_random_string          # required; the server will not start without it
 DATABASE_URL=                            # leave empty for local SQLite; Postgres URL in production
+AI_DAILY_LIMIT=                          # AI calls the whole site may make in 24 hours; empty = 1000
 ```
 
 Generate a `JWT_SECRET` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
@@ -293,7 +295,24 @@ pip install -r requirements-dev.txt
 python -m unittest discover -s tests -t .
 ```
 
-The API tests run offline: market data and the AI are replaced with fakes.
+The API tests run offline: market data and the AI are replaced with fakes. They use a temporary
+SQLite file. To run them on Postgres, set `TEST_DATABASE_URL` to any Postgres address: the tests
+work in a new schema of their own and drop it at the end.
+
+### Usage limits
+
+The numbers are at the top of `rate_limit.py`. Someone over a limit gets a 429 that says how long to wait.
+
+| What | Limit |
+|---|---|
+| AI calls per person: chat, stock reports, compare, news (6 per search), trade coach | 30 a minute, 300 a day |
+| AI calls by the whole site | `AI_DAILY_LIMIT` a day (1000) |
+| Password tries per email | 10 in 15 minutes; the right password clears the count |
+| New accounts per network | 30 an hour |
+| All requests per person | 300 a minute |
+
+Counts are kept in memory, so they restart with the server and assume one server process, which
+is how `render.yaml` runs it.
 
 ### Editing lessons
 
@@ -342,7 +361,7 @@ Paper trading is for practice only: virtual money, no broker, no payments, no re
 
 ### Deployment
 
-- **Backend (Render):** `render.yaml` is included. Set `GROQ_API_KEY`, `JWT_SECRET`, `DATABASE_URL` (Postgres — Render's disk is wiped on redeploy, so SQLite loses users) and `PYTHON_VERSION=3.13`.
+- **Backend (Render):** New > Blueprint, pick this repo, and `render.yaml` sets up a free server in Singapore. Enter `GROQ_API_KEY` and `DATABASE_URL` when asked; `JWT_SECRET` is generated. `DATABASE_URL` must be Postgres (Render's disk is wiped on redeploy, so SQLite loses users). Render's own free Postgres expires after 30 days, so use one that doesn't, such as Neon. The address may start with `postgresql://` or `postgres://`; the server won't start with anything else. The Python version comes from `.python-version`. (If you set `PYTHON_VERSION` instead, Render needs a full version such as `3.13.5`.)
 - **Frontend (Vercel):** root directory `frontend`, and set `VITE_API_URL` to the backend URL.
 
 ---
@@ -354,9 +373,11 @@ Sign up in the web app, finish the setup wizard, then ask the AI chat things lik
 The API can also be used directly:
 
 ```bash
-curl http://localhost:8000/analyze/RELIANCE.NS
-curl "http://localhost:8000/compare?sym1=TCS.NS&sym2=INFY.NS"
 curl -X POST http://localhost:8000/tax -H "Content-Type: application/json" -d '{"annual_salary": 1500000}'
+
+# Everything that uses the AI needs the token from POST /auth/login:
+curl http://localhost:8000/analyze/RELIANCE.NS -H "Authorization: Bearer YOUR_TOKEN"
+curl "http://localhost:8000/compare?sym1=TCS.NS&sym2=INFY.NS" -H "Authorization: Bearer YOUR_TOKEN"
 ```
 
 | Area | Endpoints |
@@ -365,7 +386,7 @@ curl -X POST http://localhost:8000/tax -H "Content-Type: application/json" -d '{
 | Chat | `POST /chat`, `GET /chat/history`, `DELETE /chat/history` |
 | Goals | `GET /goals`, `POST /goals`, `PUT /goals/{id}`, `DELETE /goals/{id}` |
 | Watchlist | `GET /watchlist`, `PUT /watchlist`, `POST /watchlist/prices` |
-| Markets | `GET /analyze/{symbol}`, `GET /search/{text}`, `GET /compare`, `GET /screener`, `GET /ticker`, `GET /news/{symbol}` |
+| Markets | `GET /search/{text}`, `GET /screener`, `GET /ticker`, `GET /market/summary`; with a login: `GET /analyze/{symbol}`, `GET /compare`, `GET /news/{symbol}` |
 | Calculators | `POST /tax`, `POST /sip` |
 
 Full interactive docs: `http://localhost:8000/docs`.
@@ -383,7 +404,8 @@ Full interactive docs: `http://localhost:8000/docs`.
 - [x] Automated tests
 - [x] Events calendar (results, dividends, splits, IPOs) and paper trading with virtual money, across Indian and world markets, crypto, forex and commodities
 - [ ] Password reset by email
-- [ ] Caching, rate limiting and faster AI responses
+- [x] Usage limits for the AI, passwords and sign-ups
+- [ ] Caching and faster AI responses
 - [ ] Portfolio tracker and real mutual fund data
 - [ ] Financial health score and finance dashboard
 - [ ] Mobile app

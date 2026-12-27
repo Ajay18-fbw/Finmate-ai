@@ -3,8 +3,8 @@ export function chatErrorText(err) {
   if (!err.response) return "Couldn't reach the FinMate server. Check your internet connection and try again."
   const { status, data } = err.response
   if (status === 422) return "That message couldn't be sent. Please keep it under 2,000 characters."
+  if (typeof data?.detail === "string") return data.detail      // includes how long to wait after a 429
   if (status === 429) return "Too many messages at once. Please wait a moment and try again."
-  if (typeof data?.detail === "string") return data.detail
   return "Something went wrong. Please try again."
 }
 

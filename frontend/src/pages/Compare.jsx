@@ -8,7 +8,7 @@ import { FormattedText } from "../features/chat/FormattedText"
 import { COMPARE_METRICS, betterSide, isWinner as pickedByAi } from "../features/compare/metrics"
 import { downloadBlob, exportName } from "../features/export/download"
 import { useExport } from "../features/export/useExport"
-import { API } from "../lib/api"
+import { API, errorText } from "../lib/api"
 import { currencySymbol, fmt, isNum, pct } from "../lib/format"
 import styles from "./Compare.module.css"
 
@@ -67,7 +67,10 @@ export function ComparePage() {
     try {
       const r = await axios.get(`${API}/compare`, { params: { sym1, sym2 } })
       setResult(r.data)
-    } catch { setError("Comparison failed. Please check the symbols and try again.") }
+    } catch (err) {
+      setError(err.response?.status === 404 ? "Comparison failed. Please check the symbols and try again."
+        : errorText(err, "The comparison didn't finish. Please try again."))
+    }
     finally { setLoading(false) }
   }
   const pick = (n, s) => {

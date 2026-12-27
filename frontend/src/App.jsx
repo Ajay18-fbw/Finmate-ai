@@ -9,7 +9,7 @@ import { PublicShell } from "./components/layout/PublicShell"
 import { buildStockContext } from "./features/chat/chatUtils"
 import { useChat } from "./features/chat/useChat"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
-import { API, getToken, getUser, logout, setUser, userId } from "./lib/api"
+import { API, errorText, getToken, getUser, logout, setUser, userId } from "./lib/api"
 import { EMPTY_LIST } from "./lib/format"
 import { clearLegacyPrefs, isOnboardingSkipped, legacyPatch, readLegacyPrefs, skipOnboarding } from "./lib/prefs"
 import { AuthScreen } from "./pages/Auth"
@@ -248,7 +248,10 @@ export default function App() {
         const asked = decodeURIComponent(here.slice("/stocks/".length)).toUpperCase()
         navigate(target, { replace: here === "/stocks" || asked === s.trim().toUpperCase() })
       }
-    } catch { setStockError("Stock not found. Check the name or symbol and try again.") }
+    } catch (err) {
+      setStockError(err.response?.status === 404 ? "Stock not found. Check the name or symbol and try again."
+        : errorText(err, "The analysis didn't finish. Please try again in a minute."))
+    }
     finally { setStockLoading(false) }
   }
 

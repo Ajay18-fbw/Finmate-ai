@@ -35,7 +35,7 @@ import pytz
 import yfinance as yf
 
 import learn
-from ai_client import AINotConfigured, complete
+from ai_client import AILimitReached, AINotConfigured, complete
 from auth import USE_POSTGRES, get_db
 
 logger = logging.getLogger(__name__)
@@ -1156,6 +1156,8 @@ def coach(user_id: int) -> dict:
                         max_tokens=700, temperature=0.4, timeout=25)
     except AINotConfigured:
         raise PaperError(503, "The AI coach is switched off: the server has no GROQ_API_KEY.")
+    except AILimitReached as e:
+        raise PaperError(503, str(e))
     except Exception:
         logger.warning("Paper trading coach failed", exc_info=True)
         raise PaperError(503, "The AI coach isn't responding right now. Please try again in a minute.")

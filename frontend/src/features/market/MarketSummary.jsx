@@ -127,7 +127,9 @@ export function MarketSummary({ onOpen }) {
               </div>
               {data.summary
                 ? <p className={styles.aiText}>{data.summary.text}</p>
-                : <p className={styles.muted}>{data.summary_error || "The AI note isn't available right now."} The numbers on this page are still current.</p>}
+                : data.summary_pending
+                  ? <p className={styles.muted} role="status">Writing a short note about the day…</p>
+                  : <p className={styles.muted}>{data.summary_error || "The AI note isn't available right now."} The numbers on this page are still current.</p>}
               <p className={styles.note}>Written by AI from the numbers on this page. For education only, not SEBI-registered investment advice.</p>
             </div>
 

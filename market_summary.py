@@ -4,6 +4,7 @@ gainers and losers, sector moves and a short AI note about the day.
 All prices come from one batched Yahoo Finance download (about 60 symbols, a few
 seconds). The result is cached for 5 minutes. After that the old copy is still
 served at once while a fresh one loads in the background, so Home rarely waits.
+The first copy loads at startup, and shows its numbers before the AI note is written.
 """
 import logging
 import math
@@ -11,7 +12,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from ai_client import complete, AINotConfigured, AI_OFF_MESSAGE, AI_ERROR_MESSAGE
+from ai_client import complete, AIUnavailable, AI_ERROR_MESSAGE
 from market_utils import get_market_status
 
 logger = logging.getLogger("finmate")
@@ -52,6 +53,7 @@ TOP_N = 5
 CACHE_SECONDS = 5 * 60        # a copy is fresh for 5 minutes
 STALE_SECONDS = 6 * 60 * 60   # an older copy is shown while a new one loads, up to 6 hours
 FETCH_TIMEOUT = 8             # seconds, per Yahoo request
+FETCH_WORKERS = 20            # requests at once. yfinance uses one per CPU core, which is slow on a small server
 AI_TIMEOUT = 10               # seconds, per Groq request
 
 
@@ -62,9 +64,17 @@ class MarketDataUnavailable(Exception):
 def fetch_closes(symbols, timeout=FETCH_TIMEOUT):
     """Daily closes for the last few sessions: {symbol: [(date "YYYY-MM-DD", close), ...]},
     oldest first. During market hours the last close is the live price. Symbols Yahoo
-    didn't return are left out."""
+    didn't return, after a second try, are left out."""
+    out = _download(symbols, timeout)
+    missing = [s for s in symbols if s not in out]
+    if out and missing:               # some time out when Yahoo is slow; none at all means it is down
+        out.update(_download(missing, timeout))
+    return out
+
+
+def _download(symbols, timeout):
     import yfinance as yf
-    data = yf.download(list(symbols), period="5d", interval="1d", group_by="ticker", threads=True,
+    data = yf.download(list(symbols), period="5d", interval="1d", group_by="ticker", threads=min(FETCH_WORKERS, len(symbols)),
                        progress=False, auto_adjust=False, timeout=timeout)
     out = {}
     if data is None or data.empty:
@@ -73,7 +83,8 @@ def fetch_closes(symbols, timeout=FETCH_TIMEOUT):
     for symbol in symbols:
         if symbol in have:
             closes = data[symbol]["Close"].dropna()
-            out[symbol] = [(ts.date().isoformat(), float(v)) for ts, v in closes.items()]
+            if len(closes):
+                out[symbol] = [(ts.date().isoformat(), float(v)) for ts, v in closes.items()]
     return out
 
 
@@ -150,8 +161,8 @@ def _ai_summary(s, is_open):
     try:
         text = complete([{"role": "user", "content": _ai_prompt(s, is_open)}],
                         max_tokens=400, temperature=0.3, timeout=AI_TIMEOUT)
-    except AINotConfigured:
-        return None, AI_OFF_MESSAGE
+    except AIUnavailable as e:
+        return None, str(e)
     except Exception:
         logger.warning("AI market summary failed", exc_info=True)
         return None, AI_ERROR_MESSAGE
@@ -173,18 +184,41 @@ def _fingerprint(s):
 _cache = {"at": 0.0, "data": None, "key": None}
 _lock = threading.Lock()      # one Yahoo fetch at a time
 _bg = None                    # the last background refresh thread (tests join it)
+_note = None                  # the last thread writing an AI note on its own (tests join it)
 
 
 def _refresh():
     s = build_summary(fetch_closes(ALL_SYMBOLS))
     key, prev = _fingerprint(s), _cache["data"]
+    showing_old_copy = prev is not None and time.time() - _cache["at"] < STALE_SECONDS
+    s["summary"], s["summary_error"], s["summary_pending"] = None, None, False
     if prev and prev["summary"] and _cache["key"] == key:
-        s["summary"], s["summary_error"] = prev["summary"], None
-    else:
-        s["summary"], s["summary_error"] = _ai_summary(s, get_market_status("stock", "^NSEI")["is_open"])
+        s["summary"] = prev["summary"]
+    elif showing_old_copy:    # nobody is waiting: write the note first, then swap both in together
+        s["summary"], s["summary_error"] = _write_note(s)
+    else:                     # someone may be waiting: show the numbers now, the note when it is ready
+        s["summary_pending"] = True
     s["updated_at"] = _now_iso()
     _cache.update(at=time.time(), data=s, key=key)
+    if s["summary_pending"]:
+        _add_note_in_background(s)
     return s
+
+
+def _write_note(s):
+    return _ai_summary(s, get_market_status("stock", "^NSEI")["is_open"])
+
+
+def _add_note_in_background(s):
+    global _note
+
+    def run():
+        text, error = _write_note(s)
+        if _cache["data"] is s:       # unless newer numbers have replaced these
+            _cache["data"] = {**s, "summary": text, "summary_error": error, "summary_pending": False}
+
+    _note = threading.Thread(target=run, name="market-note", daemon=True)
+    _note.start()
 
 
 def _refresh_in_background():
@@ -202,6 +236,12 @@ def _refresh_in_background():
 
     _bg = threading.Thread(target=run, name="market-summary", daemon=True)
     _bg.start()
+
+
+def warm_up():
+    """At startup: load the first copy in the background, so the first visitor doesn't wait for it."""
+    if _cache["data"] is None:
+        _refresh_in_background()
 
 
 def get_summary():

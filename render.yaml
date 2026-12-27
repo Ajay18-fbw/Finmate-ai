@@ -1,7 +1,9 @@
 services:
   - type: web
     name: finmate-ai-backend
-    env: python
+    runtime: python
+    plan: free            # without this line Render picks a paid plan
+    region: singapore     # the closest to India
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     envVars:
@@ -10,4 +12,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
-        sync: false
+        generateValue: true   # Render makes a random one
+      - key: AI_DAILY_LIMIT
+        value: "1000"

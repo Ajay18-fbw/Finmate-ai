@@ -7,6 +7,8 @@ import re
 from dotenv import load_dotenv
 from groq import Groq
 
+from rate_limit import DAY, limiter
+
 load_dotenv()
 logger = logging.getLogger("finmate")
 
@@ -21,14 +23,35 @@ MODEL = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
 
 AI_OFF_MESSAGE = "AI features are switched off: the server has no GROQ_API_KEY. Add it to the .env file and restart."
 AI_ERROR_MESSAGE = "The AI service is not responding right now. Please try again in a minute."
+AI_LIMIT_MESSAGE = ("FinMate's AI has reached its limit for today. Prices, calculators and lessons still work. "
+                    "Please try the AI again tomorrow.")
+
+
+def _daily_limit(text: str, default: int = 1000) -> int:
+    text = text.strip()
+    if text and not text.isdecimal():
+        logger.warning("AI_DAILY_LIMIT should be a whole number; using %d", default)
+    return int(text) if text.isdecimal() else default
+
+
+# AI calls the whole site may make in 24 hours. 0 means no limit.
+DAILY_LIMIT = _daily_limit(os.getenv("AI_DAILY_LIMIT", ""))
 
 # The app shows AI text as plain text (no markdown renderer), so ask for plain text...
 FORMAT_RULE = ("Formatting: plain text only. Do not use markdown: no tables, no # headings, "
                "no **bold**, no LaTeX or formulas. Use short lines, • bullets and emoji labels.")
 
 
-class AINotConfigured(Exception):
+class AIUnavailable(Exception):
+    """The AI can't be used now. str(e) is a plain-English reason to show the user."""
+
+
+class AINotConfigured(AIUnavailable):
     """Raised when an AI feature is used without an API key."""
+
+
+class AILimitReached(AIUnavailable):
+    """Raised when the whole site has made DAILY_LIMIT AI calls in 24 hours."""
 
 
 def require_client() -> Groq:
@@ -40,6 +63,10 @@ def require_client() -> Groq:
 def complete(messages: list, max_tokens: int, temperature: float, timeout: float | None = None) -> str:
     """One chat completion with the configured model; returns the reply text.
     timeout: seconds per request attempt, for callers that must not wait long."""
+    groq = require_client()
+    if DAILY_LIMIT and limiter.use("ai, whole site", [(DAILY_LIMIT, DAY)]):
+        logger.warning("The daily limit of %d AI calls is used up", DAILY_LIMIT)
+        raise AILimitReached(AI_LIMIT_MESSAGE)
     messages = [{"role": "system", "content": FORMAT_RULE}, *messages]
     extra = {}
     if MODEL.startswith("openai/gpt-oss"):
@@ -48,7 +75,7 @@ def complete(messages: list, max_tokens: int, temperature: float, timeout: float
         extra["reasoning_effort"] = "low"
     if timeout:
         extra["timeout"] = timeout
-    response = require_client().chat.completions.create(
+    response = groq.chat.completions.create(
         model=MODEL, messages=messages, max_tokens=max_tokens, temperature=temperature, **extra
     )
     return to_plain_text(response.choices[0].message.content or "")

@@ -9,7 +9,7 @@ import { ShareButton } from "../features/export/ShareButton"
 import { downloadBlob, exportName } from "../features/export/download"
 import { useExport } from "../features/export/useExport"
 import { reportLevels } from "../features/stocks/reportLevels"
-import { VERDICT_CLASS, compact, compactMoney, currencySymbol, fmt, getVerdict, isNum, pct, ratioPct } from "../lib/format"
+import { VERDICT_CLASS, compact, compactMoney, currencySymbol, fmt, fmtPrice, getVerdict, isNum, newListingDay, pct, ratioPct } from "../lib/format"
 import styles from "./Stocks.module.css"
 
 // The chart library is only downloaded when a chart is shown.
@@ -67,7 +67,7 @@ function LevelBar({ support, resistance, price, cur }) {
   const s = Number(support), r = Number(resistance), p = Number(price)
   const at = Math.max(0, Math.min(100, ((p - s) / (r - s)) * 100))
   return (
-    <div className={styles.levelBar} role="img" aria-label={`Price ${cur}${fmt(p)} is ${Math.round(at)}% of the way from support ${cur}${fmt(s)} to resistance ${cur}${fmt(r)}`}>
+    <div className={styles.levelBar} role="img" aria-label={`Price ${cur}${fmtPrice(p)} is ${Math.round(at)}% of the way from support ${cur}${fmtPrice(s)} to resistance ${cur}${fmtPrice(r)}`}>
       <div className={styles.levelTrack}><i style={{ left: `${at}%` }} /></div>
       <div className={styles.levelEnds} aria-hidden="true"><span>Support</span><span>Now</span><span>Resistance</span></div>
     </div>
@@ -179,15 +179,15 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
             </div>
             {resolvedNote && <div className="fm-alert warn">{resolvedNote} Not what you meant? Search the exact ticker, e.g. HDFCLIFE.NS.</div>}
             <div className={styles.priceRow}>
-              <span className={`num ${styles.price}`}>{cur}{fmt(d.current_price)}</span>
+              <span className={`num ${styles.price}`}>{cur}{fmtPrice(d.current_price)}</span>
               <span className={`num ${styles.change} ${upDown(d.price_change_1d)}`}>{pct(d.price_change_1d)} today</span>
               {d.trend && <span className={styles.trend}>{d.trend}</span>}
             </div>
             <dl className={styles.stats}>
               <Stat label="1 month" className={upDown(d.price_change_1m)}>{pct(d.price_change_1m)}</Stat>
-              <Stat label="1 year" className={upDown(d.price_change_1y)}>{pct(d.price_change_1y)}</Stat>
-              <Stat label="52W high">{fmt(d["52w_high"])}</Stat>
-              <Stat label="52W low">{fmt(d["52w_low"])}</Stat>
+              <Stat label={newListingDay(d) ? "Since listing" : "1 year"} className={upDown(d.price_change_1y)}>{pct(d.price_change_1y)}</Stat>
+              <Stat label="52W high">{fmtPrice(d["52w_high"])}</Stat>
+              <Stat label="52W low">{fmtPrice(d["52w_low"])}</Stat>
               <Stat label="Volume">{compact(d.volume, d.currency)}</Stat>
               <Stat label="Market cap">{compactMoney(d.market_cap, d.currency)}</Stat>
             </dl>
@@ -217,8 +217,8 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
                 <Row label="MACD" className={d.macd_signal ? (d.macd_signal.includes("Bull") ? "up" : "down") : ""}>
                   {d.macd_signal ? `${d.macd_signal.includes("Bull") ? "▲" : "▼"} ${d.macd_signal}` : "—"}
                 </Row>
-                <Row label="MA 50">{fmt(d.ma50)}</Row>
-                <Row label="MA 200">{fmt(d.ma200)}</Row>
+                <Row label="MA 50">{fmtPrice(d.ma50)}</Row>
+                <Row label="MA 200">{fmtPrice(d.ma200)}</Row>
                 {isNum(d.ma50) && isNum(d.current_price) && (
                   <Row label="Price vs MA 50" className={upDown(d.current_price - d.ma50)}>{Number(d.current_price) >= Number(d.ma50) ? "▲ Above" : "▼ Below"}</Row>
                 )}
@@ -228,10 +228,10 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               <div className={styles.cardHead}><h3 id="levels-title">Key levels</h3><Link to="/learn/support-resistance" className={styles.learn} aria-label="What are support and resistance?">What are these?</Link></div>
               <LevelBar support={d.support} resistance={d.resistance} price={d.current_price} cur={cur} />
               <dl className={styles.rows}>
-                <Row label="Support">{fmt(d.support)}</Row>
-                <Row label="Resistance">{fmt(d.resistance)}</Row>
-                <Row label="Bollinger upper">{fmt(d.bb_upper)}</Row>
-                <Row label="Bollinger lower">{fmt(d.bb_lower)}</Row>
+                <Row label="Support">{fmtPrice(d.support)}</Row>
+                <Row label="Resistance">{fmtPrice(d.resistance)}</Row>
+                <Row label="Bollinger upper">{fmtPrice(d.bb_upper)}</Row>
+                <Row label="Bollinger lower">{fmtPrice(d.bb_lower)}</Row>
               </dl>
             </section>
           </div>
@@ -268,7 +268,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               {levels.length > 0 && (
                 <dl className={styles.levels}>
                   {levels.map(l => (
-                    <div key={l.key} className={`${styles.level} ${styles[l.key]}`}><dt>{l.title}</dt><dd className="num">{cur}{fmt(l.low)}{l.high && <> – {cur}{fmt(l.high)}</>}</dd></div>
+                    <div key={l.key} className={`${styles.level} ${styles[l.key]}`}><dt>{l.title}</dt><dd className="num">{cur}{fmtPrice(l.low)}{l.high && <> – {cur}{fmtPrice(l.high)}</>}</dd></div>
                   ))}
                 </dl>
               )}

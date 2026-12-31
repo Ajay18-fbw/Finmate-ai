@@ -166,6 +166,9 @@ class FactsTest(unittest.TestCase):
         p = prompt(share(asset_type="crypto", currency="USD", current_price=0.04869, ma50=0.054002))
         self.assertIn("Latest price: $0.04869", p)
         self.assertIn("$0.054002, the price is $0.005312 BELOW MA50", p)
+        p = prompt(share(asset_type="crypto", currency="USD", current_price=0.0000032145, ma50=0.0000035))
+        self.assertIn("Latest price: $0.0000032145", p)
+        self.assertIn("$0.0000035, the price is $0.0000002855 BELOW MA50", p)
 
     def test_new_listing(self):
         """Three weeks of prices: the 1-month change is unknown and "1 year" is since the listing."""
@@ -495,6 +498,21 @@ class StockDataTest(unittest.TestCase):
         data = self.fetch(None, "DOGE-USD", scale=0.0004)
         self.assertGreater(len({data[k] for k in ("current_price", "ma50", "ma200", "support", "resistance")}), 4)
         self.assertEqual(self.fetch(None)["ma50"], round(self.fetch(None)["ma50"], 2))
+
+    def test_very_low_prices_keep_their_digits_in_the_chart_too(self):
+        """Shiba Inu: price, averages and levels were all 0.000003, and every candle 0."""
+        candles, scale = DayLevelsTest().candles(), 3e-8
+        candles[["Open", "High", "Low", "Close"]] *= scale
+        data = self.fetch(candles, "SHIB-USD", scale=scale)
+        self.assertGreater(len({data[k] for k in ("current_price", "ma50", "ma200", "support", "resistance")}), 4)
+        self.assertEqual(len(set(data["chart_1h"]["close"])), 12)
+        self.assertEqual(self.fetch(DayLevelsTest().candles())["chart_1h"]["close"][-1], 119.0)
+
+    def test_price_digits(self):
+        from market_utils import price_digits
+        for price, asset_type, digits in ((295.0, "stock", 2), (1.0, "crypto", 2), (0.0479, "crypto", 6), (0.0000032, "crypto", 10),
+                                          (1.0601, "forex", 4), (0.5758, "forex", 6), (0, "stock", 2), (float("nan"), "stock", 2)):
+            self.assertEqual(price_digits(price, asset_type), digits, (price, asset_type))
 
     YAHOO = {"fiftyTwoWeekHigh": 150.0, "fiftyTwoWeekLow": 90.0, "firstTradeDate": datetime(1991, 1, 2, tzinfo=IST)}
 

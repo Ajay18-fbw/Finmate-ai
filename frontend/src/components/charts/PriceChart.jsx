@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CandlestickSeries, ColorType, CrosshairMode, createChart } from "lightweight-charts"
-import { currencySymbol } from "../../lib/format"
+import { currencySymbol, fmtPrice as price } from "../../lib/format"
 import styles from "./PriceChart.module.css"
 
 // TradingView Lightweight Charts candlestick chart (drag, zoom, crosshair).
@@ -10,7 +10,11 @@ import styles from "./PriceChart.module.css"
 const BASE = 946684800                      // 2000-01-01 UTC; only HH:MM is shown
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 const hhmm = (t) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}` }
-const price = (v) => Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })
+// The smallest step on the price scale: 0.01, or finer for a small price (about 5 digits of it).
+const priceStep = (v) => {
+  const precision = v >= 10 || !(v > 0) ? 2 : Math.max(4, 4 - Math.floor(Math.log10(v)))
+  return { type: "price", precision, minMove: Number((10 ** -precision).toFixed(precision)) }
+}
 
 // The backend sends "HH:MM" labels; turn them into rising timestamps (rolling over midnight).
 function toCandles({ labels = [], open = [], high = [], low = [], close = [] }) {
@@ -55,7 +59,7 @@ export default function PriceChart({ data, currency }) {
       localization: { timeFormatter: hhmm, priceFormatter: price },
       ...themeOptions(),
     })
-    const series = chart.addSeries(CandlestickSeries, seriesColors())
+    const series = chart.addSeries(CandlestickSeries, { ...seriesColors(), priceFormat: priceStep(candles.at(-1).close) })
     series.setData(candles)
     chart.timeScale().fitContent()
     chart.subscribeCrosshairMove(p => {

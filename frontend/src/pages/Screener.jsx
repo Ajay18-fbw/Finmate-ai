@@ -6,7 +6,7 @@ import { Heatmap } from "../components/charts/Heatmap"
 import { EmptyState } from "../components/ui/EmptyState"
 import { useTilt } from "../hooks/useTilt"
 import { API, errorText } from "../lib/api"
-import { currencySymbol } from "../lib/format"
+import { currencySymbol, fmtPrice } from "../lib/format"
 import styles from "./Screener.module.css"
 
 // ─── SCREENER PAGE ────────────────────────────────────────────────
@@ -165,7 +165,7 @@ export function ScreenerPage() {
                             <small className="num">{r.symbol}</small>
                           </span>
                           <span className={styles.price}>
-                            <b className="num">{currencySymbol(r.currency)}{r.price?.toLocaleString("en-IN")}</b>
+                            <b className="num">{currencySymbol(r.currency)}{fmtPrice(r.price)}</b>
                             <small className={`num ${up1d ? "up" : "down"}`}>{up1d ? "▲" : "▼"} {Math.abs(r.change_1d).toFixed(2)}% today</small>
                           </span>
                           <span className={styles.metric}><small>RSI</small><b className="num">{r.rsi?.toFixed(1) ?? "—"}</b></span>

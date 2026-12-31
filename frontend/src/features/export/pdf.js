@@ -5,7 +5,7 @@ import fontkit from "@pdf-lib/fontkit"
 import { PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, endMarkedContent, rgb } from "pdf-lib"
 import { parseBlocks, parseInline } from "../chat/parseFormatted"
 import { COMPARE_METRICS, betterSide, columnNames, winnerSide } from "../compare/metrics"
-import { compact, compactMoney, currencySymbol, fmt, inr, isNum, ratioPct } from "../../lib/format"
+import { compact, compactMoney, currencySymbol, fmt, fmtPrice, inr, isNum, newListingDay, ratioPct } from "../../lib/format"
 
 const W = 595.28, H = 841.89, M = 46, CW = W - 2 * M     // A4 in points
 const BOTTOM = M + 30                                     // keep clear of the footer
@@ -327,19 +327,19 @@ export async function stockReportPdf({ d, report, levels, verdict }) {
   const fetched = d.fetched_at instanceof Date ? `data from ${d.fetched_at.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : null
   pw.title(d.name, [d.symbol, d.sector && d.sector !== "N/A" ? d.sector : null, d.market_status?.market,
     STYLE_LABEL[d.trading_style] && `${STYLE_LABEL[d.trading_style]} report`, fetched].filter(Boolean).join("  ·  "))
-  pw.headline(`${cur}${fmt(d.current_price)}`, d.price_change_1d, "today", verdict && { text: verdict.text, kind: VERDICT_KIND[verdict.k] })
+  pw.headline(`${cur}${fmtPrice(d.current_price)}`, d.price_change_1d, "today", verdict && { text: verdict.text, kind: VERDICT_KIND[verdict.k] })
 
-  const money = (v) => `${cur}${fmt(v)}`
+  const money = (v) => `${cur}${fmtPrice(v)}`
   if (levels.length) pw.tiles(levels.map(l => ({ title: l.title, value: l.high ? `${money(l.low)} – ${money(l.high)}` : money(l.low), kind: { entry: "accent", stop: "down", target: "up" }[l.key] })))
 
   pw.heading("Key numbers")
   pw.grid([
     ["1 month", isNum(d.price_change_1m) ? pctText(d.price_change_1m) : "—", dirOf(d.price_change_1m)],
-    ["1 year", isNum(d.price_change_1y) ? pctText(d.price_change_1y) : "—", dirOf(d.price_change_1y)],
-    ["52W high", fmt(d["52w_high"])], ["52W low", fmt(d["52w_low"])],
+    [newListingDay(d) ? "Since listing" : "1 year", isNum(d.price_change_1y) ? pctText(d.price_change_1y) : "—", dirOf(d.price_change_1y)],
+    ["52W high", fmtPrice(d["52w_high"])], ["52W low", fmtPrice(d["52w_low"])],
     ["RSI (14)", isNum(d.rsi) ? Number(d.rsi).toFixed(1) : "—"], ["MACD", d.macd_signal || "—", d.macd_signal ? (d.macd_signal.includes("Bull") ? "up" : "down") : null],
-    ["Trend", d.trend || "—"], ["MA 50 / MA 200", `${fmt(d.ma50)} / ${fmt(d.ma200)}`],
-    ["Support", fmt(d.support)], ["Resistance", fmt(d.resistance)], ["Volume", compact(d.volume, d.currency)], ["Market cap", compactMoney(d.market_cap, d.currency)],
+    ["Trend", d.trend || "—"], ["MA 50 / MA 200", `${fmtPrice(d.ma50)} / ${fmtPrice(d.ma200)}`],
+    ["Support", fmtPrice(d.support)], ["Resistance", fmtPrice(d.resistance)], ["Volume", compact(d.volume, d.currency)], ["Market cap", compactMoney(d.market_cap, d.currency)],
     ["P/E ratio", fmt(d.pe_ratio)], ["EPS", fmt(d.eps)], ["Revenue", compactMoney(d.revenue, d.currency)], ["Profit margin", ratioPct(d.profit_margin)],
     ["ROE", ratioPct(d.roe)], ["Debt / equity", fmt(d.debt_to_equity)], ["Dividend yield", isNum(d.dividend_yield) ? `${d.dividend_yield}%` : "—"],
   ])
@@ -354,7 +354,7 @@ export async function comparePdf({ sym1, sym2, d1, d2, winner, verdict }) {
   const pw = await start({ label: "AI comparison", title: `${sym1} vs ${sym2} · FinMate AI comparison`, subject: "AI comparison of two assets" })
   pw.title(`${d1.name} vs ${d2.name}`, `${sym1}  vs  ${sym2}`)
   const aiPick = winnerSide(winner, d1, d2)
-  const side = (d, sym, win) => ({ title: `${sym}${win ? "  ·  AI pick" : ""}`, value: `${currencySymbol(d.currency)}${fmt(d.current_price)}   ${isNum(d.price_change_1d) ? `${Number(d.price_change_1d) >= 0 ? "+" : "−"}${pctText(d.price_change_1d)} today` : ""}`, kind: win ? "up" : null, plain: true })
+  const side = (d, sym, win) => ({ title: `${sym}${win ? "  ·  AI pick" : ""}`, value: `${currencySymbol(d.currency)}${fmtPrice(d.current_price)}   ${isNum(d.price_change_1d) ? `${Number(d.price_change_1d) >= 0 ? "+" : "−"}${pctText(d.price_change_1d)} today` : ""}`, kind: win ? "up" : null, plain: true })
   pw.tiles([side(d1, sym1, aiPick === 1), side(d2, sym2, aiPick === 2)], { h: 48 })
 
   // Metric table: value 1 | metric | value 2, the better side ticked.

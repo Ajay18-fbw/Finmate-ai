@@ -1,5 +1,14 @@
 import datetime
+import math
 import pytz
+
+
+def price_digits(price, asset_type="stock"):
+    """Decimals to keep in a price. Two are too coarse for currencies and for coins under 1: Dogecoin's
+    price, MA50 and upper band all became 0.05, and Shiba Inu's 0. Those keep about five digits."""
+    least = 4 if asset_type == "forex" else 2
+    return max(6, 4 - math.floor(math.log10(price))) if 0 < price < 1 else least
+
 
 def get_market_status(asset_type: str, symbol: str) -> dict:
     """

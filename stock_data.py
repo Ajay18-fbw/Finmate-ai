@@ -3,6 +3,7 @@ import pandas as pd
 
 import company_details
 from day_levels import day_levels, price_history, year_range
+from market_utils import price_digits
 
 MACD_DAYS = 60     # prices needed: with 33, "bullish / bearish" was wrong 1 time in 10, with 60 under 1 in 50
 
@@ -55,9 +56,7 @@ def get_stock_data(symbol):
         if close.empty:
             return None
 
-        # Two decimals are too coarse for currencies and for coins under 1: Dogecoin's price,
-        # MA50 and upper band all became 0.05.
-        digits = 4 if asset_type == "forex" else 6 if close.iloc[-1] < 1 else 2
+        digits = price_digits(close.iloc[-1], asset_type)
 
         ma50  = round(close.rolling(50).mean().iloc[-1], digits) if len(close) >= 50 else None
         ma200 = round(close.rolling(200).mean().iloc[-1], digits) if len(close) >= 200 else None
@@ -157,10 +156,10 @@ def get_stock_data(symbol):
             intraday = candles.tail(12)
             data["chart_1h"] = {
                 "labels": [t.strftime("%H:%M") for t in intraday.index],
-                "open"  : [round(p, 2) for p in intraday["Open"].tolist()],
-                "high"  : [round(p, 2) for p in intraday["High"].tolist()],
-                "low"   : [round(p, 2) for p in intraday["Low"].tolist()],
-                "close" : [round(p, 2) for p in intraday["Close"].tolist()],
+                "open"  : [round(p, digits) for p in intraday["Open"].tolist()],
+                "high"  : [round(p, digits) for p in intraday["High"].tolist()],
+                "low"   : [round(p, digits) for p in intraday["Low"].tolist()],
+                "close" : [round(p, digits) for p in intraday["Close"].tolist()],
             }
         except:
             data["chart_1h"] = {"labels": [], "open": [], "high": [], "low": [], "close": []}

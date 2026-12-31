@@ -1,15 +1,16 @@
-import { fmt, isNum } from "../../lib/format"
+import { fmt, fmtPrice, isNum, newListingDay } from "../../lib/format"
 
 // The rows of a comparison, shared by the Compare page and its PDF.
 // better: which side wins ("higher" / "lower"); none = just shown side by side.
 // signed: a +/- percentage shown with ▲/▼ and green/red.
 export const COMPARE_METRICS = [
   { label: "RSI",            get: d => d.rsi,               show: v => isNum(v) ? Number(v).toFixed(1) : "—", better: "lower" },
-  { label: "1-year return",  get: d => d.price_change_1y,   signed: true, better: "higher" },
+  // Not for a new listing: its change over a few months doesn't compare with a full year.
+  { label: "1-year return",  get: d => newListingDay(d) ? null : d.price_change_1y, signed: true, better: "higher" },
   { label: "1-month return", get: d => d.price_change_1m,   signed: true, better: "higher" },
   { label: "P/E ratio",      get: d => d.pe_ratio,          show: fmt, better: "lower" },
-  { label: "MA 50",          get: d => d.ma50,              show: fmt },
-  { label: "52-week high",   get: d => d["52w_high"],       show: fmt },
+  { label: "MA 50",          get: d => d.ma50,              show: fmtPrice },
+  { label: "52-week high",   get: d => d["52w_high"],       show: fmtPrice },
   { label: "MACD",           get: d => d.macd_signal },
   { label: "Trend",          get: d => d.trend },
 ]

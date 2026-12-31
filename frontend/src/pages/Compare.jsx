@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { useNavigate } from "react-router"
 import axios from "axios"
 import { ArrowRight, FileDown, Trophy } from "lucide-react"
@@ -8,8 +8,9 @@ import { FormattedText } from "../features/chat/FormattedText"
 import { COMPARE_METRICS, betterSide, columnNames, winnerSide } from "../features/compare/metrics"
 import { downloadBlob, exportName } from "../features/export/download"
 import { useExport } from "../features/export/useExport"
+import { useSuggestions } from "../hooks/useSuggestions"
 import { API, errorText } from "../lib/api"
-import { currencySymbol, fmt, isNum, pct } from "../lib/format"
+import { currencySymbol, fmtPrice, isNum, pct } from "../lib/format"
 import styles from "./Compare.module.css"
 
 // ─── COMPARE PAGE ─────────────────────────────────────────────────
@@ -32,28 +33,14 @@ function MetricRow({ m, d1, d2 }) {
   )
 }
 
-// Autocomplete for one side. Values filled by a click (a chip or a suggestion) aren't searched again.
-function useSuggestions(value, picked) {
-  const [list, setList] = useState([])
-  useEffect(() => {
-    if (value === picked.current) return
-    const tooShort = value.length < 2
-    const t = setTimeout(async () => {
-      if (tooShort) { setList([]); return }
-      try { const r = await axios.get(`${API}/search/${encodeURIComponent(value)}`); setList(r.data.results.slice(0, 5)) } catch { /* best effort */ }
-    }, tooShort ? 0 : 300)
-    return () => clearTimeout(t)
-  }, [value, picked])
-  return [list, setList]
-}
+const firstFive = (results) => results.slice(0, 5)
 
 export function ComparePage() {
   const navigate = useNavigate()
   const [sym1, setSym1] = useState("")
   const [sym2, setSym2] = useState("")
-  const picked1 = useRef(""), picked2 = useRef("")
-  const [sug1, setSug1] = useSuggestions(sym1, picked1)
-  const [sug2, setSug2] = useSuggestions(sym2, picked2)
+  const [sug1, settle1] = useSuggestions(sym1, firstFive)
+  const [sug2, settle2] = useSuggestions(sym2, firstFive)
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -62,7 +49,7 @@ export function ComparePage() {
   const compare = async (e) => {
     e?.preventDefault()
     if (!sym1.trim() || !sym2.trim() || same) return
-    setSug1([]); setSug2([])
+    settle1(sym1); settle2(sym2)
     setLoading(true); setResult(null); setError("")
     try {
       const r = await axios.get(`${API}/compare`, { params: { sym1, sym2 } })
@@ -74,7 +61,7 @@ export function ComparePage() {
     finally { setLoading(false) }
   }
   const pick = (n, s) => {
-    if (n === 1) { picked1.current = s; setSym1(s); setSug1([]) } else { picked2.current = s; setSym2(s); setSug2([]) }
+    if (n === 1) { settle1(s); setSym1(s) } else { settle2(s); setSym2(s) }
   }
 
   const d1 = result?.sym1?.data, d2 = result?.sym2?.data
@@ -137,7 +124,7 @@ export function ComparePage() {
                   {win && <span className={styles.badge}><Trophy size={13} aria-hidden="true" /> AI pick</span>}
                   <span className={`num ${styles.sym}`}>{raw}</span>
                   <h2 className={styles.name}>{d.name}</h2>
-                  <div className={`num ${styles.price}`}>{currencySymbol(d.currency)}{fmt(d.current_price)}</div>
+                  <div className={`num ${styles.price}`}>{currencySymbol(d.currency)}{fmtPrice(d.current_price)}</div>
                   <div className={`num ${styles.chg} ${upDown(d.price_change_1d)}`}>{pct(d.price_change_1d)} today</div>
                 </section>
               )

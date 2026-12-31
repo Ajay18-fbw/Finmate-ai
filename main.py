@@ -11,7 +11,7 @@ from stock_data import get_stock_data
 from ai_report import build_compare_prompt, generate_report
 from tax_calculator import calculate_tax
 from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestions
-from market_utils import get_market_status
+from market_utils import get_market_status, price_digits
 import market_summary
 import company_details
 import conversations
@@ -884,7 +884,7 @@ def watchlist_prices(data: dict):
                     prev   = float(closes.iloc[-2])
                     curr   = float(closes.iloc[-1])
                     change = round(((curr - prev) / prev) * 100, 2)
-                    result.append({"symbol": sym, "price": round(curr, 2),
+                    result.append({"symbol": sym, "price": round(curr, price_digits(curr, "forex" if sym.endswith("=X") else "stock")),
                                    "change": change,
                                    "currency": getattr(info, "currency", "INR")})
                 else:
@@ -943,7 +943,7 @@ def _screen_row(symbol: str, name: str, close, pe):
     values = [last, prev, rsi, float(close.iloc[0])]
     if any(math.isnan(v) for v in values) or not prev or not close.iloc[0]:
         return None
-    return {"symbol": symbol, "name": name, "price": round(last, 2), "currency": _screen_currency(symbol),
+    return {"symbol": symbol, "name": name, "price": round(last, price_digits(last)), "currency": _screen_currency(symbol),
             "rsi": round(rsi, 2), "pe": pe,
             "change_1d": round((last - prev) / prev * 100, 2),
             "change_1y": round((last - float(close.iloc[0])) / float(close.iloc[0]) * 100, 2),

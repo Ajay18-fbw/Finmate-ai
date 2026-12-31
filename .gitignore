@@ -6,3 +6,5 @@ user_memory.json
 finmate.db
 *.db
 desktop.ini
+.neon
+node_modules/

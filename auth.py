@@ -38,8 +38,8 @@ if DATABASE_URL and not USE_POSTGRES:
                        "(leave it empty to use a local SQLite file).")
 
 if USE_POSTGRES:
-    import psycopg2
-    import psycopg2.extras
+    import postgres
+    _pool = postgres.Pool(lambda: postgres.open_connection(DATABASE_URL))
     print("✓ Using PostgreSQL")
 else:
     import sqlite3
@@ -48,10 +48,7 @@ else:
 # ─── DB Connection ────────────────────────────────────────────────
 def get_db():
     if USE_POSTGRES:
-        # Encrypted unless the address itself says otherwise (?sslmode=disable, for a local database).
-        ssl = {} if "sslmode=" in DATABASE_URL else {"sslmode": "require"}
-        return psycopg2.connect(DATABASE_URL, connect_timeout=10,
-                                cursor_factory=psycopg2.extras.RealDictCursor, **ssl)
+        return _pool.get()
     else:
         conn = sqlite3.connect(DB_FILE)
         conn.row_factory = sqlite3.Row

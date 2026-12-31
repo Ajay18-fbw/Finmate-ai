@@ -21,5 +21,40 @@ export function betterSide(m, v1, v2) {
   return (m.better === "higher" ? n1 > n2 : n1 < n2) ? 1 : 2
 }
 
-// Which side the AI picked, from the winner's name.
-export const isWinner = (winner, d) => !!(winner && d?.name && winner.toLowerCase().includes(d.name.toLowerCase().split(" ")[0]))
+// Short column headings, as many words as it takes to tell the two apart: "Tata" and "Infosys",
+// but "HDFC Bank" and "HDFC Life". The symbols when the names are the same (one share on NSE and BSE).
+export function columnNames(d1, d2) {
+  const [a, b] = [d1, d2].map(d => String(d?.name || d?.symbol || "").replace(/^the\s+/i, "").split(/\s+/))
+  const start = (w, n) => w.slice(0, n).join(" ").replace(/[,.]+$/, "")
+  for (let n = 1; n <= Math.max(a.length, b.length); n++) {
+    const [x, y] = [start(a, n), start(b, n)]
+    if (x.toLowerCase() !== y.toLowerCase()) return [x, y]
+  }
+  return [d1?.symbol || start(a), d2?.symbol || start(b)]
+}
+
+// How well the AI's winner fits one asset. The AI is asked for the exact name (with the symbol
+// in brackets when both names are the same) but may shorten it: "HDFC Bank", "TCS". So otherwise
+// count how many words from the start of the name it wrote.
+const words = (s) => String(s || "").toLowerCase().match(/[\p{L}\p{N}&]+/gu) || []
+function fit(winner, d) {
+  const said = String(winner || "").trim().toLowerCase(), symbol = String(d?.symbol || "").toLowerCase()
+  if (!said || !d) return 0
+  if (said === String(d.name || "").trim().toLowerCase()) return Infinity
+  if (symbol && (said.includes(`(${symbol})`) || said === symbol || said === symbol.replace(/\.(ns|bo)$/, ""))) return Infinity
+  const w = words(winner), name = words(d.name)
+  if (name[0] === "the") name.shift()
+  let best = 0
+  for (let i = 0; i < w.length; i++) {
+    let n = 0
+    while (n < name.length && w[i + n] === name[n]) n++
+    best = Math.max(best, n)
+  }
+  return best
+}
+
+// Which side the AI picked: 1 or 2, or 0 when its answer fits both equally well, or neither.
+export function winnerSide(winner, d1, d2) {
+  const f1 = fit(winner, d1), f2 = fit(winner, d2)
+  return f1 === f2 ? 0 : f1 > f2 ? 1 : 2
+}

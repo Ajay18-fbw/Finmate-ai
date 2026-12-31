@@ -5,7 +5,7 @@ import { ArrowRight, FileDown, Trophy } from "lucide-react"
 import { EmptyState } from "../components/ui/EmptyState"
 import { SymbolCombobox } from "../components/ui/SymbolCombobox"
 import { FormattedText } from "../features/chat/FormattedText"
-import { COMPARE_METRICS, betterSide, isWinner as pickedByAi } from "../features/compare/metrics"
+import { COMPARE_METRICS, betterSide, columnNames, winnerSide } from "../features/compare/metrics"
 import { downloadBlob, exportName } from "../features/export/download"
 import { useExport } from "../features/export/useExport"
 import { API, errorText } from "../lib/api"
@@ -78,7 +78,8 @@ export function ComparePage() {
   }
 
   const d1 = result?.sym1?.data, d2 = result?.sym2?.data
-  const isWinner = (d) => pickedByAi(result?.winner, d)
+  const aiPick = winnerSide(result?.winner, d1, d2)
+  const [col1, col2] = columnNames(d1, d2)
   const [exporting, runExport] = useExport()
   const prefetchPdf = () => { import("../features/export/pdf") }
   const downloadPdf = () => runExport("pdf", async () => {
@@ -129,8 +130,8 @@ export function ComparePage() {
       {result && d1 && d2 && !loading && (
         <div className={`fade-up ${styles.result}`}>
           <div className="g2">
-            {[[d1, sym1], [d2, sym2]].map(([d, raw]) => {
-              const win = isWinner(d)
+            {[[d1, sym1], [d2, sym2]].map(([d, raw], i) => {
+              const win = aiPick === i + 1
               return (
                 <section key={raw} className={`fm-card ${styles.side} ${win ? `${styles.winner} glow-up` : ""}`} aria-label={`${d.name}${win ? ", AI pick" : ""}`}>
                   {win && <span className={styles.badge}><Trophy size={13} aria-hidden="true" /> AI pick</span>}
@@ -146,7 +147,7 @@ export function ComparePage() {
           <section className={`fm-card ${styles.tableCard}`} aria-labelledby="cmp-table">
             <h2 id="cmp-table" className="sr-only">Metrics side by side</h2>
             <table className={styles.table}>
-              <thead><tr><th scope="col">{d1.name?.split(" ")[0]}</th><th scope="col">Metric</th><th scope="col">{d2.name?.split(" ")[0]}</th></tr></thead>
+              <thead><tr><th scope="col">{col1}</th><th scope="col">Metric</th><th scope="col">{col2}</th></tr></thead>
               <tbody>
                 {COMPARE_METRICS.map(m => <MetricRow key={m.label} m={m} d1={d1} d2={d2} />)}
               </tbody>

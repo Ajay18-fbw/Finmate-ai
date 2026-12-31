@@ -9,6 +9,7 @@ import { PublicShell } from "./components/layout/PublicShell"
 import { buildStockContext } from "./features/chat/chatUtils"
 import { useChat } from "./features/chat/useChat"
 import { OnboardingModal } from "./features/onboarding/OnboardingModal"
+import { useSuggestions } from "./hooks/useSuggestions"
 import { API, errorText, getToken, getUser, logout, setUser, userId } from "./lib/api"
 import { EMPTY_LIST } from "./lib/format"
 import { clearLegacyPrefs, isOnboardingSkipped, legacyPatch, readLegacyPrefs, skipOnboarding } from "./lib/prefs"
@@ -129,7 +130,7 @@ export default function App() {
 
   // Stock state
   const [symbol, setSymbol] = useState("")
-  const [suggestions, setSuggestions] = useState([])
+  const [suggestions, settleSearch] = useSuggestions(symbol)
   const [stockData, setStockData] = useState(null)
   const [stockReport, setStockReport] = useState("")
   const [stockLoading, setStockLoading] = useState(false)
@@ -221,23 +222,10 @@ export default function App() {
   }
   const isWatched = (symbol) => watchlist.some(w => w.symbol === symbol)
 
-  // Autocomplete (skipped once when analyzeStock fills the box itself)
-  const skipSuggestRef = useRef(false)
-  useEffect(() => {
-    if (skipSuggestRef.current) { skipSuggestRef.current = false; return }
-    const short = symbol.length < 2
-    const t = setTimeout(async () => {
-      if (short) { setSuggestions([]); return }
-      try { const r = await axios.get(`${API}/search/${encodeURIComponent(symbol)}`); setSuggestions(r.data.results) } catch { setSuggestions([]) }
-    }, short ? 0 : 300)
-    return () => clearTimeout(t)
-  }, [symbol])
-
   const analyzeStock = async (sym, styleOverride) => {
     const s = sym || symbol; if (!s.trim()) return
     const style = styleOverride || tradingStyle
-    if (s !== symbol) skipSuggestRef.current = true
-    setSymbol(s); setSuggestions([]); setStockLoading(true)
+    settleSearch(s); setSymbol(s); setStockLoading(true)
     setStockData(null); setStockReport(""); setStockError("")
     try {
       const r = await axios.get(`${API}/analyze/${encodeURIComponent(s.trim())}`, { params: { trading_style: style } })

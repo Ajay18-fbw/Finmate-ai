@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { X } from "lucide-react"
 import { EmptyState } from "./ui/EmptyState"
 import { TYPES, shortDate } from "../features/calendar/calendarUtils"
+import { fmtPrice } from "../lib/format"
 import styles from "./WatchlistSection.module.css"
 
 // ─── WATCHLIST (Home) ─────────────────────────────────────────────
@@ -56,7 +57,7 @@ export function WatchlistSection({ watchlist, setWatchlist, prices, loading, nex
               <span className={styles.price}>
                 {p?.price != null ? (
                   <>
-                    <span className="num">{p.currency === "USD" ? "$" : "₹"}{p.price.toLocaleString("en-IN")}</span>
+                    <span className="num">{p.currency === "USD" ? "$" : "₹"}{fmtPrice(p.price)}</span>
                     <span className={`num ${up ? styles.up : styles.down}`}>{up ? "▲" : "▼"} {Math.abs(p.change).toFixed(2)}%</span>
                   </>
                 ) : loading ? <span className={`sk ${styles.sk}`} aria-label="Loading price" /> : <span className={styles.sym}>No price</span>}

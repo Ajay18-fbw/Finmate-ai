@@ -11,6 +11,7 @@ import math
 from datetime import date
 
 from ai_client import complete
+from market_utils import price_digits
 from verdict import VERDICT_LINE_INSTRUCTION
 
 
@@ -134,8 +135,8 @@ def _num(value):
 
 
 def _plain(value):
-    """13117553.0 -> "13,117,553"; 0.048700 -> "0.0487"."""
-    text = f"{value:,.6f}".rstrip("0").rstrip(".")
+    """13117553.0 -> "13,117,553"; 0.048700 -> "0.0487"; 0.0000032145 stays as it is."""
+    text = f"{value:,.{max(6, price_digits(abs(value)))}f}".rstrip("0").rstrip(".")
     return "0" if text == "-0" else text
 
 
@@ -159,7 +160,7 @@ def _against(data, cur, level, name):
     price = _num(data.get("current_price"))
     if price is None or level is None:
         return ""
-    gap = round(price - level, 6)
+    gap = round(price - level, max(6, price_digits(price)))
     if not gap:
         return f", the price is level with {name}"
     points = " points" if data.get("asset_type") == "index" else ""

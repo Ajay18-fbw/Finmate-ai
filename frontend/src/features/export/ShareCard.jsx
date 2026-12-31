@@ -1,4 +1,4 @@
-import { VERDICT_CLASS, currencySymbol, fmt, isNum } from "../../lib/format"
+import { VERDICT_CLASS, currencySymbol, fmtPrice, isNum } from "../../lib/format"
 import styles from "./ShareCard.module.css"
 
 // The 1080×1080 image made by "Share". Rendered off-screen, then captured.
@@ -23,7 +23,7 @@ export function ShareCard({ d, verdict, levels, ref }) {
         </div>
         <h1 className={styles.name}>{d.name}</h1>
         <div className={styles.priceRow}>
-          <span className={styles.price}>{cur}{fmt(d.current_price)}</span>
+          <span className={styles.price}>{cur}{fmtPrice(d.current_price)}</span>
           {isNum(d.price_change_1d) && <span className={`${styles.chg} ${up ? styles.up : styles.down}`}>{up ? "▲" : "▼"} {Math.abs(chg).toFixed(2)}% today</span>}
         </div>
         {verdict && <span className={`${styles.verdict} ${styles[VERDICT_CLASS[verdict.k]]}`}>▶ {verdict.text}</span>}
@@ -34,7 +34,7 @@ export function ShareCard({ d, verdict, levels, ref }) {
           {levels.map(l => (
             <div key={l.key} className={`${styles.level} ${styles[l.key]}`}>
               <small>{l.title}</small>
-              <b>{cur}{fmt(l.low)}{l.high ? `–${fmt(l.high)}` : ""}</b>
+              <b>{cur}{fmtPrice(l.low)}{l.high ? `–${fmtPrice(l.high)}` : ""}</b>
             </div>
           ))}
         </div>

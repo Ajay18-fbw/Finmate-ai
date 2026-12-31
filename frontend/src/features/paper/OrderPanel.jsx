@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import axios from "axios"
 import { toast } from "sonner"
 import { Minus, Plus, Search, ShieldCheck } from "lucide-react"
+import { useSuggestions } from "../../hooks/useSuggestions"
 import { API } from "../../lib/api"
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog"
 import { SymbolCombobox } from "../../components/ui/SymbolCombobox"
@@ -12,26 +13,10 @@ const QUOTE_DELAY = 300
 const QTY_PATTERN = /^\d+(\.\d+)?$/
 
 // Search suggestions: anything tradable (indices and options left out), labelled by kind.
-// A symbol filled by a pick isn't searched again.
-function useSuggestions(value, picked) {
-  const [list, setList] = useState([])
-  useEffect(() => {
-    if (value === picked.current) return
-    const tooShort = value.trim().length < 2
-    const t = setTimeout(async () => {
-      if (tooShort) { setList([]); return }
-      try {
-        const r = await axios.get(`${API}/search/${encodeURIComponent(value.trim())}`)
-        setList(r.data.results
-          .filter(s => !s.symbol.startsWith("^") && s.type !== "INDEX" && s.type !== "OPTION")
-          .slice(0, 6)
-          .map(s => ({ ...s, exchange: TYPE_TAG[s.type] || s.exchange })))
-      } catch { /* best effort */ }
-    }, tooShort ? 0 : 300)
-    return () => clearTimeout(t)
-  }, [value, picked])
-  return [list, setList]
-}
+const tradable = (results) => results
+  .filter(s => !s.symbol.startsWith("^") && s.type !== "INDEX" && s.type !== "OPTION")
+  .slice(0, 6)
+  .map(s => ({ ...s, exchange: TYPE_TAG[s.type] || s.exchange }))
 
 // The estimate for one order (GET /paper/quote): price, charges, total and anything blocking it.
 function useQuote(symbol, side, qty, version) {
@@ -73,9 +58,8 @@ export function OrderPanel({ ticket, onPlaced }) {
   const [confirming, setConfirming] = useState(false)
   const [placing, setPlacing] = useState(false)
   const [error, setError] = useState("")
-  const picked = useRef(ticket.symbol)
   const qtyRef = useRef(null)
-  const [suggestions, setSuggestions] = useSuggestions(query, picked)
+  const [suggestions, settleSearch] = useSuggestions(query, tradable, ticket.symbol)
 
   // A Buy or Sell button in the holdings table opens a fresh panel (the page changes its key)
   // and moves focus to the quantity.
@@ -89,7 +73,7 @@ export function OrderPanel({ ticket, onPlaced }) {
   const decimals = q?.symbol === symbol ? q.decimals : 8
   const unit = q?.unit ?? "share"
 
-  const pick = (s) => { picked.current = s.symbol; setQuery(s.symbol); setSymbol(s.symbol); setSuggestions([]); setError("") }
+  const pick = (s) => { settleSearch(s.symbol); setQuery(s.symbol); setSymbol(s.symbol); setError("") }
   const onSearch = (e) => {
     e.preventDefault()
     const typed = query.trim().toUpperCase()

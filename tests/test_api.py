@@ -453,6 +453,19 @@ class ProfileApiTest(ApiTestCase):
         goals = self.client.get("/goals", headers=self.h).json()["goals"]
         self.assertEqual((goals[0]["name"], goals[0]["id"], goals[0]["monthly_needed"]), ("Buy a bike", "g1", None))
 
+    def test_watchlist_prices_keep_the_decimals_they_need(self):
+        import pandas as pd
+        closes = {"DOGE-USD": [0.05, 0.047912], "EURUSD=X": [1.05, 1.06014], "ITC.NS": [300.0, 295.456]}
+
+        def ticker(symbol):
+            t = mock.Mock(fast_info=mock.Mock(currency="USD"))
+            t.history.return_value = pd.DataFrame({"Close": closes[symbol]})
+            return t
+        with mock.patch.object(sys.modules["yfinance"], "Ticker", side_effect=ticker, create=True), \
+                mock.patch.object(main, "yf", sys.modules["yfinance"]):
+            r = self.client.post("/watchlist/prices", json={"symbols": list(closes)})
+        self.assertEqual([p["price"] for p in r.json()["data"]], [0.047912, 1.0601, 295.46])
+
     def test_watchlist_is_saved_on_the_account(self):
         body = {"watchlist": [{"symbol": "tcs.ns", "name": "TCS"}, {"symbol": "TCS.NS"}, {"symbol": "AAPL", "name": ""}]}
         r = self.client.put("/watchlist", headers=self.h, json=body)

@@ -5,7 +5,20 @@ export const EMPTY_LIST = []
 export const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`
 // ─── Helpers ─────────────────────────────────────────────────────
 export const fmt = v => (!v && v !== 0) || v === "N/A" ? "—" : typeof v === "number" ? v.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : v
+// A price. Small ones get the decimals they need: 1.0583 (euro/dollar), 0.04793 (Dogecoin), 0.000003214.
+export const fmtPrice = v => {
+  if (!isNum(v)) return "—"
+  const a = Math.abs(Number(v))
+  return Number(v).toLocaleString("en-IN", a > 0 && a < 1 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: a < 10 ? 4 : 2 })
+}
 export const pct = v => { if (!v && v !== 0) return "—"; const n = parseFloat(v); return `${n >= 0 ? "▲" : "▼"} ${Math.abs(n).toFixed(2)}%` }
+// The first day of a share listed less than a year ago ("22 Nov 2026"), else null. Its "1-year" change
+// (price_change_1y) counts from that day. Same limit as ai_report.py.
+export function newListingDay(d) {
+  const first = Date.parse(d?.history_from)
+  if (!isNum(d?.price_change_1y) || !first || Date.now() - first >= 350 * 86400000) return null
+  return new Date(first).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+}
 export const clrVal = (v, T) => parseFloat(v) >= 0 ? T.green : T.red
 
 // The backend reads the report's FINAL_VERDICT line (see verdict.py). No verdict -> no badge,

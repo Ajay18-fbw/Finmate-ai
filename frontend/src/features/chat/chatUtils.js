@@ -1,3 +1,5 @@
+import { newListingDay } from "../../lib/format"
+
 // Chat errors are always shown in plain English, whatever language the chat is in.
 export function chatErrorText(err) {
   if (!err.response) return "Couldn't reach the FinMate server. Check your internet connection and try again."
@@ -21,6 +23,7 @@ export const historyToMessages = (conversation) => [
 // The last analysed stock, sent with each message as extra context for the AI.
 export function buildStockContext(stock, report) {
   if (!stock) return ""
+  const listed = newListingDay(stock)
   const known = (v, unit = "") => (v === null || v === undefined ? "not available" : `${v}${unit}`)
   return `
 LAST ANALYZED STOCK (use this data to answer stock-related questions):
@@ -28,7 +31,7 @@ Symbol: ${stock.symbol}
 Company: ${stock.name}
 Current Price: ${stock.currency} ${stock.current_price}
 Sector: ${stock.sector}
-Change 1D: ${known(stock.price_change_1d, "%")}  | 1M: ${known(stock.price_change_1m, "%")}  | 1Y: ${known(stock.price_change_1y, "%")}
+Change 1D: ${known(stock.price_change_1d, "%")}  | 1M: ${known(stock.price_change_1m, "%")}  | ${listed ? `Since listing on ${listed}` : "1Y"}: ${known(stock.price_change_1y, "%")}
 RSI: ${stock.rsi} (${stock.rsi_signal})
 MACD: ${known(stock.macd_signal)}
 MA50: ${known(stock.ma50)} | MA200: ${known(stock.ma200)}

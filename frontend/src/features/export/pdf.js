@@ -4,7 +4,7 @@ import "regenerator-runtime/runtime"   // @pdf-lib/fontkit's Hindi (Indic) shape
 import fontkit from "@pdf-lib/fontkit"
 import { PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, endMarkedContent, rgb } from "pdf-lib"
 import { parseBlocks, parseInline } from "../chat/parseFormatted"
-import { COMPARE_METRICS, betterSide, isWinner } from "../compare/metrics"
+import { COMPARE_METRICS, betterSide, columnNames, winnerSide } from "../compare/metrics"
 import { compact, compactMoney, currencySymbol, fmt, inr, isNum, ratioPct } from "../../lib/format"
 
 const W = 595.28, H = 841.89, M = 46, CW = W - 2 * M     // A4 in points
@@ -353,8 +353,9 @@ export async function stockReportPdf({ d, report, levels, verdict }) {
 export async function comparePdf({ sym1, sym2, d1, d2, winner, verdict }) {
   const pw = await start({ label: "AI comparison", title: `${sym1} vs ${sym2} · FinMate AI comparison`, subject: "AI comparison of two assets" })
   pw.title(`${d1.name} vs ${d2.name}`, `${sym1}  vs  ${sym2}`)
-  const side = (d, sym) => ({ title: `${sym}${isWinner(winner, d) ? "  ·  AI pick" : ""}`, value: `${currencySymbol(d.currency)}${fmt(d.current_price)}   ${isNum(d.price_change_1d) ? `${Number(d.price_change_1d) >= 0 ? "+" : "−"}${pctText(d.price_change_1d)} today` : ""}`, kind: isWinner(winner, d) ? "up" : null, plain: true })
-  pw.tiles([side(d1, sym1), side(d2, sym2)], { h: 48 })
+  const aiPick = winnerSide(winner, d1, d2)
+  const side = (d, sym, win) => ({ title: `${sym}${win ? "  ·  AI pick" : ""}`, value: `${currencySymbol(d.currency)}${fmt(d.current_price)}   ${isNum(d.price_change_1d) ? `${Number(d.price_change_1d) >= 0 ? "+" : "−"}${pctText(d.price_change_1d)} today` : ""}`, kind: win ? "up" : null, plain: true })
+  pw.tiles([side(d1, sym1, aiPick === 1), side(d2, sym2, aiPick === 2)], { h: 48 })
 
   // Metric table: value 1 | metric | value 2, the better side ticked.
   pw.heading("Side by side")
@@ -365,9 +366,9 @@ export async function comparePdf({ sym1, sym2, d1, d2, winner, verdict }) {
     else cx += pw.text(m.show ? m.show(v) : (v ?? "—"), cx, base, size, { bold: win })
     if (win) pw.tick(cx + 6, base + 1, pw.C.up)
   }
-  const head = pw.y
+  const head = pw.y, [col1, col2] = columnNames(d1, d2)
   pw.page.drawRectangle({ x: M, y: head - 22, width: CW, height: 22, color: pw.C.bgSub })
-  pw.text(d1.name?.split(" ")[0] || sym1, M + 8, head - 15, 9.5, { bold: true }); pw.text("Metric", M + colW + 8, head - 15, 9.5, { bold: true }); pw.text(d2.name?.split(" ")[0] || sym2, M + 2 * colW + 8, head - 15, 9.5, { bold: true })
+  pw.text(col1 || sym1, M + 8, head - 15, 9.5, { bold: true }); pw.text("Metric", M + colW + 8, head - 15, 9.5, { bold: true }); pw.text(col2 || sym2, M + 2 * colW + 8, head - 15, 9.5, { bold: true })
   pw.y = head - 22
   for (const m of COMPARE_METRICS) {
     pw.ensure(22)

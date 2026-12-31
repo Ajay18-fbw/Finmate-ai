@@ -31,7 +31,15 @@ const STYLES = [
   { key: "positional", icon: "📅", label: "Positional", desc: "Weeks–months" },
   { key: "longterm",   icon: "🌱", label: "Long-term",  desc: "1 yr+" },
 ]
-const upDown = (v) => (parseFloat(v) >= 0 ? "up" : "down")
+// Why some of a share's figures are blank, or null when none are.
+const FIGURES = ["pe_ratio", "eps", "revenue", "profit_margin", "roe", "debt_to_equity", "dividend_yield"]
+function blankFiguresNote(d) {
+  if (d?.asset_type !== "stock") return null
+  const blank = FIGURES.filter(k => !isNum(d[k])).length
+  if (blank === FIGURES.length) return "Company figures aren't available for this share right now."
+  return blank ? "A dash (—) means there is no reliable figure. A company making a loss has no P/E, for example." : null
+}
+const upDown = (v) => (isNum(v) ? (Number(v) >= 0 ? "up" : "down") : "")
 
 function StockSearch({ symbol, setSymbol, suggestions, analyzeStock, loading }) {
   return (
@@ -78,6 +86,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
   const resolvedNote = d?.resolved && ["prefix", "search"].includes(d.resolved.how)
     && String(d.searched || "").trim().toUpperCase() !== d.resolved.symbol.toUpperCase()
     ? `Showing ${d.resolved.name} (${d.resolved.symbol}) for “${d.searched}”.` : null
+  const fundNote = blankFiguresNote(d)
   const styleChanged = d && d.trading_style && d.trading_style !== tradingStyle
   const [exporting, runExport] = useExport()
   const prefetchPdf = () => { import("../features/export/pdf") }
@@ -240,6 +249,7 @@ export function StocksPage({ symbol, setSymbol, suggestions, stockData: d, stock
               <Stat label="Dividend yield">{isNum(d.dividend_yield) ? `${d.dividend_yield}%` : "—"}</Stat>
               <Stat label="Market cap">{compactMoney(d.market_cap, d.currency)}</Stat>
             </dl>
+            {fundNote && <p className={styles.fundNote}>{fundNote}</p>}
           </section>
 
           {/* AI report */}

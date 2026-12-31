@@ -5,6 +5,10 @@ Stock events (Yahoo Finance, through yfinance):
 - `Ticker.calendar` gives the next results date (one date, or a two-date window while
   it is still an estimate), analysts' EPS estimates, and the latest or next ex-dividend
   date.
+- Yahoo refuses `Ticker.calendar` to many cloud servers, Render's included. Then the next
+  results date is read from the stock's page in Yahoo's public earnings calendar, and a
+  dividend shows once it is in the price history. If that page fails too, the answer
+  counts the stock in "results_missing", and the website says so.
 - One year of daily history with corporate actions gives past dividends and splits.
 - Yahoo records a bonus issue as a split (a 1:1 bonus is a 2-for-1 split), so both
   show as "split or bonus". Yahoo has splits only once they happen, and past results
@@ -49,6 +53,7 @@ from pathlib import Path
 
 import pytz
 
+from company_details import Refusals, is_refusal
 from market_summary import NIFTY_50
 
 logger = logging.getLogger("finmate")
@@ -57,6 +62,7 @@ IPOS_FILE = Path(__file__).resolve().parent / "ipos.json"
 IST = pytz.timezone("Asia/Kolkata")
 TYPES = ("ipo", "results", "dividend", "split")    # also the order on a day
 FETCH_TIMEOUT = 6           # seconds, per Yahoo request
+PAGE_TIMEOUT = 20           # seconds, for a results page (large: about 190 KB to download)
 WAIT_SECONDS = 5            # longest a request waits for Yahoo; the rest keeps loading
 RETRY_SECONDS = 15 * 60     # a failed fetch is tried again after this
 WORKERS = 8                 # Yahoo requests at once
@@ -129,26 +135,75 @@ def plain_calendar(cal: dict) -> dict:
     }
 
 
+RESULTS_PAGE = "https://finance.yahoo.com/calendar/earnings"
+RESULTS_DATE = re.compile(r"\b([A-Z][a-z]{2,8} \d{1,2}, \d{4}) at (\d{1,2}(?::\d{2})?) ([AP]M) (E[SD]T)\b")
+calendar_refusals, page_refusals = Refusals(), Refusals()
+
+
+def read_results_page(html: str, symbol: str, today: date) -> list:
+    """The next results date in Yahoo's earnings calendar page for one stock, as
+    ["YYYY-MM-DD"], or [] when none is announced. Raises NoData if the page has no table."""
+    start = html.find("<table")
+    if start < 0:
+        raise NoData(symbol)
+    days = []
+    for day, clock, half, zone in RESULTS_DATE.findall(html[start:html.find("</table>", start)]):
+        try:
+            at = datetime.strptime(f"{day} {clock if ':' in clock else clock + ':00'} {half}", "%B %d, %Y %I:%M %p")
+        except ValueError:
+            continue
+        if symbol.endswith((".NS", ".BO")):              # the page shows New York time
+            at += timedelta(hours=9 if zone == "EDT" else 10, minutes=30)
+        days.append(at.date())
+    ahead = [d for d in days if d >= today]
+    return [min(ahead).isoformat()] if ahead else []
+
+
+def fetch_results_page(symbol: str) -> str:
+    from yfinance.data import YfData
+    r = YfData().get(RESULTS_PAGE, params={"symbol": symbol, "size": 25}, timeout=PAGE_TIMEOUT)
+    r.raise_for_status()
+    return r.text
+
+
+def _ask(refusals, load, symbol):
+    """load(), or None when Yahoo fails or refuses. Not asked at all while Yahoo keeps refusing."""
+    if refusals.paused():
+        return None
+    try:
+        value = load()
+    except Exception as e:
+        logger.info("No dates from Yahoo for %s: %s: %s", symbol, type(e).__name__, e)
+        if not (is_refusal(e) or isinstance(e, NoData)):
+            return None                                  # slow or offline: ask for the next stock as usual
+        value = None
+    refusals.record(value is not None)
+    return value
+
+
 def fetch_symbol(symbol: str, timeout: float = FETCH_TIMEOUT) -> dict:
     """Yahoo's data for one stock: {"calendar": plain_calendar(...), "dividends":
-    [("YYYY-MM-DD", amount)], "splits": [("YYYY-MM-DD", factor)]}, from two requests.
-    Raises when Yahoo fails or returns nothing."""
+    [("YYYY-MM-DD", amount)], "splits": [("YYYY-MM-DD", factor)], "results_known": bool},
+    from two requests (three when `Ticker.calendar` is refused). results_known is False when
+    Yahoo wouldn't say whether results are due. Raises when Yahoo fails or returns nothing."""
     import yfinance as yf
     ticker = yf.Ticker(symbol)
-    try:
-        cal = ticker.calendar or {}
-    except Exception:
-        logger.info("No Yahoo calendar for %s", symbol, exc_info=True)
-        cal = {}
+    cal = _ask(calendar_refusals, lambda: ticker.calendar or None, symbol)
     hist = ticker.history(period="1y", interval="1d", actions=True, auto_adjust=False, timeout=timeout)
+    no_prices = hist is None or hist.empty
+    if no_prices and not cal:
+        raise NoData(symbol)                     # offline, or no such stock: don't wait for the slow page too
+    known = cal is not None
+    if not known:
+        found = _ask(page_refusals, lambda: read_results_page(fetch_results_page(symbol), symbol, today_ist()), symbol)
+        known = found is not None
+        cal = {"Earnings Date": [date.fromisoformat(d) for d in found]} if found else {}
     dividends, splits = [], []
-    if hist is not None and not hist.empty:
+    if not no_prices:
         for column, out in (("Dividends", dividends), ("Stock Splits", splits)):
             if column in hist.columns:
                 out.extend((ts.date().isoformat(), float(v)) for ts, v in hist[column].items() if v and v > 0)
-    elif not cal:
-        raise NoData(symbol)
-    return {"calendar": plain_calendar(cal), "dividends": dividends, "splits": splits}
+    return {"calendar": plain_calendar(cal), "dividends": dividends, "splits": splits, "results_known": known}
 
 
 def _event(kind, day, symbol, name, title, details, key=None):
@@ -201,8 +256,9 @@ def _load(symbol: str, day: str):
         logger.warning("Calendar data for %s unavailable", symbol, exc_info=True)
         raw = None
     with _lock:
-        if raw is not None:
-            _cache[symbol] = {"day": day, "raw": raw, "failed_at": None}
+        if raw is not None:                       # without results dates: show it, but try again later
+            known = raw.get("results_known", True)
+            _cache[symbol] = {"day": day if known else None, "raw": raw, "failed_at": None if known else time.time()}
         else:                                     # keep any earlier copy; try again later
             _cache[symbol] = dict(_cache.get(symbol) or {"day": None, "raw": None}, failed_at=time.time())
         _inflight.pop(symbol, None)
@@ -393,7 +449,8 @@ def get_calendar(start: date, end: date, watchlist: list) -> dict:
     return {
         "from": lo, "to": hi, "events": events, "watchlist": watch,
         "sources": {
-            "stocks": {"status": status, "loaded": len(raws), "pending": len(pending), "failed": len(failed)},
+            "stocks": {"status": status, "loaded": len(raws), "pending": len(pending), "failed": len(failed),
+                       "results_missing": sum(not raw.get("results_known", True) for raw in raws.values())},
             "ipos": {"status": ipos["status"], "updated": ipos["updated"], "count": len(ipos["ipos"])},
         },
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

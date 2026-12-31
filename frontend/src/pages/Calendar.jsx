@@ -147,6 +147,12 @@ export function CalendarPage({ watchlist }) {
         </div>
       )}
 
+      {stocks?.status === "ok" && stocks.results_missing > 0 && (
+        <p className={styles.missing} role="status">
+          Results dates for {stocks.results_missing} of {stocks.loaded} stocks couldn't load from Yahoo Finance. Please check back in about 15 minutes.
+        </p>
+      )}
+
       {cal.status === "error" && !data ? (
         <div className="fm-card">
           <EmptyState icon="📅" title="Couldn't load the calendar" action={<button type="button" className="fm-btn" onClick={cal.retry}>Try again</button>}>

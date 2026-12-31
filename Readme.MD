@@ -217,7 +217,10 @@ Finmate-ai/
 ├── main.py              # FastAPI app: all API routes
 ├── auth.py              # Database setup, users, JWT, saved profiles
 ├── rate_limit.py        # Usage limits: AI calls, password tries, sign-ups, all requests
+├── postgres.py          # Postgres connections, reused between requests
 ├── stock_data.py        # Market data + technical indicators (yfinance)
+├── day_levels.py        # The day's high, low, VWAP; 52-week range; gaps in Yahoo's prices
+├── company_details.py   # P/E, EPS, margins, from the accounts when Yahoo refuses its own
 ├── ai_report.py         # AI stock report prompts (Groq)
 ├── symbols.py           # Name → ticker lookup ("reliance" → RELIANCE.NS)
 ├── verdict.py           # Reads the BUY/HOLD/SELL line from AI reports
@@ -233,6 +236,7 @@ Finmate-ai/
 ├── requirements.txt     # Pinned backend dependencies
 ├── requirements-dev.txt # + test client
 ├── render.yaml, Procfile# Backend deployment (Render)
+├── neon.ts, package.json# Neon database settings, used only by the `neon` command
 ├── .env.example         # Backend settings template
 └── frontend/
     ├── src/App.jsx      # The whole UI (pages, components, state)
@@ -271,6 +275,10 @@ JWT_SECRET=a_long_random_string          # required; the server will not start w
 DATABASE_URL=                            # leave empty for local SQLite; Postgres URL in production
 AI_DAILY_LIMIT=                          # AI calls the whole site may make in 24 hours; empty = 1000
 ```
+
+With the [Neon CLI](https://neon.com/docs/reference/neon-cli), `neon link` and then `neon env pull` fill in `DATABASE_URL`.
+The app then uses that online database on your PC too, so what you do locally changes the live data.
+Empty `DATABASE_URL` to go back to SQLite.
 
 Generate a `JWT_SECRET` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 

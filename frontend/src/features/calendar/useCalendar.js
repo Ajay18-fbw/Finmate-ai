@@ -10,7 +10,7 @@ import { API } from "../../lib/api"
 //   "loading"): the hook asks again every few seconds, a few times.
 const cache = new Map()            // key -> {at, data}
 const FRESH_MS = 5 * 60 * 1000
-const POLL_MS = 4000, MAX_POLLS = 5
+const POLL_MS = 4000, MAX_POLLS = 12
 
 export function useCalendar(from, to, watchKey = "") {
   const key = `${from}|${to}|${watchKey}`

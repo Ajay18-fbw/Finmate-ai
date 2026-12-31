@@ -1,6 +1,11 @@
 import yfinance as yf
 import pandas as pd
 
+import company_details
+from day_levels import day_levels, price_history, year_range
+
+MACD_DAYS = 60     # prices needed: with 33, "bullish / bearish" was wrong 1 time in 10, with 60 under 1 in 50
+
 def calculate_rsi(prices, period=14):
     delta  = prices.diff()
     gain   = delta.where(delta > 0, 0).rolling(window=period).mean()
@@ -8,18 +13,18 @@ def calculate_rsi(prices, period=14):
     rs     = gain / loss
     return round(100 - (100 / (1 + rs)).iloc[-1], 2)
 
-def calculate_macd(prices):
+def calculate_macd(prices, digits=2):
     ema12  = prices.ewm(span=12).mean()
     ema26  = prices.ewm(span=26).mean()
     macd   = ema12 - ema26
     signal = macd.ewm(span=9).mean()
-    return round(macd.iloc[-1], 2), round(signal.iloc[-1], 2)
+    return round(macd.iloc[-1], digits), round(signal.iloc[-1], digits)
 
-def calculate_bollinger(prices, period=20):
+def calculate_bollinger(prices, period=20, digits=2):
     sma    = prices.rolling(window=period).mean()
     std    = prices.rolling(window=period).std()
-    upper  = round((sma + 2 * std).iloc[-1], 2)
-    lower  = round((sma - 2 * std).iloc[-1], 2)
+    upper  = round((sma + 2 * std).iloc[-1], digits)
+    lower  = round((sma - 2 * std).iloc[-1], digits)
     return upper, lower
 
 
@@ -43,32 +48,40 @@ def get_stock_data(symbol):
         stock = yf.Ticker(symbol)
         fast  = stock.fast_info
         hist  = stock.history(period="1y")
-        close = hist["Close"]
+        yahoo = stock.history_metadata
+        days, missing = price_history(hist, yahoo)     # missing: Yahoo lacks part of the past year
+        close = days["Close"]
 
         if close.empty:
             return None
 
-        ma50  = round(close.rolling(50).mean().iloc[-1], 2) if len(close) >= 50 else None
-        ma200 = round(close.rolling(200).mean().iloc[-1], 2) if len(close) >= 200 else None
+        # Two decimals are too coarse for currencies and for coins under 1: Dogecoin's price,
+        # MA50 and upper band all became 0.05.
+        digits = 4 if asset_type == "forex" else 6 if close.iloc[-1] < 1 else 2
+
+        ma50  = round(close.rolling(50).mean().iloc[-1], digits) if len(close) >= 50 else None
+        ma200 = round(close.rolling(200).mean().iloc[-1], digits) if len(close) >= 200 else None
         rsi   = calculate_rsi(close)
-        macd, signal = calculate_macd(close)
-        bb_upper, bb_lower = calculate_bollinger(close)
+        macd, signal = calculate_macd(close, digits) if len(close) >= MACD_DAYS or not missing else (None, None)
+        bb_upper, bb_lower = calculate_bollinger(close, digits=digits)
 
         price_1d = round(((close.iloc[-1] - close.iloc[-2]) / close.iloc[-2]) * 100, 2) if len(close) > 1 else 0
-        price_1m = round(((close.iloc[-1] - close.iloc[-22]) / close.iloc[-22]) * 100, 2) if len(close) > 22 else 0
-        price_1y = round(((close.iloc[-1] - close.iloc[0]) / close.iloc[0]) * 100, 2)
+        price_1m = round(((close.iloc[-1] - close.iloc[-22]) / close.iloc[-22]) * 100, 2) if len(close) > 22 else None
+        price_1y = round(((close.iloc[-1] - close.iloc[0]) / close.iloc[0]) * 100, 2) if not missing else None
 
-        support    = round(close.tail(30).min(), 2)
-        resistance = round(close.tail(30).max(), 2)
+        month      = close.tail(30) if len(close) >= 30 or not missing else None
+        support    = round(month.min(), digits) if month is not None else None
+        resistance = round(month.max(), digits) if month is not None else None
 
         if rsi > 70:   rsi_signal = "Overbought ⚠️"
         elif rsi < 30: rsi_signal = "Oversold 🟢"
         else:          rsi_signal = "Neutral"
 
-        macd_signal = "Bullish 🟢" if macd > signal else "Bearish 🔴"
+        macd_signal = None if macd is None else "Bullish 🟢" if macd > signal else "Bearish 🔴"
 
-        current = round(fast.last_price, 4 if asset_type == "forex" else 2)
-        trend = "Sideways"
+        current = round(fast.last_price, digits)
+        high_52w, low_52w = year_range(days, yahoo, current, missing, asset_type, digits)
+        trend = None
         if ma200:
             trend = "Uptrend 🟢" if current > ma200 else "Downtrend 🔴"
 
@@ -91,26 +104,17 @@ def get_stock_data(symbol):
             "support"        : support,
             "resistance"     : resistance,
             "trend"          : trend,
-            "52w_high"       : round(close.max(), 2),
-            "52w_low"        : round(close.min(), 2),
+            "52w_high"       : high_52w,
+            "52w_low"        : low_52w,
             "volume"         : int(fast.last_volume) if hasattr(fast, "last_volume") else None,
         }
 
         if asset_type == "stock":
-            info = stock.info
-            data.update({
-                "name"           : info.get("longName", symbol),
-                "sector"         : info.get("sector", "N/A"),
-                "industry"       : info.get("industry", "N/A"),
-                "market_cap"     : fast.market_cap if hasattr(fast, "market_cap") else None,
-                "pe_ratio"       : info.get("trailingPE", "N/A"),
-                "eps"            : info.get("trailingEps", "N/A"),
-                "revenue"        : info.get("totalRevenue", "N/A"),
-                "profit_margin"  : info.get("profitMargins", "N/A"),
-                "debt_to_equity" : info.get("debtToEquity", "N/A"),
-                "roe"            : info.get("returnOnEquity", "N/A"),
-                "dividend_yield" : info.get("dividendYield", "N/A"),
-            })
+            data["market_cap"] = fast.market_cap if hasattr(fast, "market_cap") else None
+            data.update(company_details.get_details(
+                stock, symbol, current, data["currency"],
+                dividends=float(hist["Dividends"].sum()) if "Dividends" in hist else None,
+                name=(stock.history_metadata or {}).get("longName")))
 
         elif asset_type == "forex":
             pair = symbol.replace("=X", "")
@@ -147,8 +151,10 @@ def get_stock_data(symbol):
             })
 
         # Candlestick chart data — last 1 hour, 5-min OHLC candles
+        candles = None
         try:
-            intraday = stock.history(period="1d", interval="5m").tail(12)
+            candles  = stock.history(period="1d", interval="5m")
+            intraday = candles.tail(12)
             data["chart_1h"] = {
                 "labels": [t.strftime("%H:%M") for t in intraday.index],
                 "open"  : [round(p, 2) for p in intraday["Open"].tolist()],
@@ -158,6 +164,12 @@ def get_stock_data(symbol):
             }
         except:
             data["chart_1h"] = {"labels": [], "open": [], "high": [], "low": [], "close": []}
+
+        # The day's open, high, low, VWAP and so on, for the AI report
+        try:
+            data.update(day_levels(days, candles, asset_type, symbol, digits))
+        except Exception as e:
+            print(f"No day levels for {symbol}: {e}")
 
         print(f"✓ {data.get('name', symbol)} data fetched successfully!")
         return data

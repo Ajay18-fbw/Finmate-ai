@@ -28,6 +28,7 @@
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.missing { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: var(--sub); }
 .skeleton { height: 560px; border-radius: var(--r-lg); }
 
 /* Month grid */
@@ -73,16 +74,16 @@
 .dayTitle { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
 .none { color: var(--sub); font-size: 14px; padding: 6px 0; }
 
-/* List view */
-.listWrap { display: grid; gap: 12px; }
+/* List view. minmax(0, 1fr): a long name is cut short instead of widening the page. */
+.listWrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .earlier { justify-self: start; font-size: 13px; padding: 8px 14px; }
-.days { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .dayGroup { padding: 14px 16px; }
 .groupTitle { font-size: 14px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 .todayTag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: var(--accent); background: var(--accent-bg); border: 1px solid var(--accent-bd); }
 
 /* An event row (list view and the selected day) */
-.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .row {
   width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
   padding: 10px 12px; border-radius: 12px; background: var(--glass); border: 1px solid var(--glass-b);

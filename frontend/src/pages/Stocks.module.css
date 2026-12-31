@@ -82,6 +82,8 @@
 .fund { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .fund .stat { border: 1px solid var(--glass-b); border-radius: 12px; background: var(--glass); text-align: left; padding: 12px 14px; }
 
+.fundNote { font-size: 12.5px; color: var(--sub); margin-top: 12px; }
+
 /* Report */
 .levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
 .level { border: 1px solid var(--glass-b); background: var(--glass); border-radius: 12px; padding: 10px 14px; }

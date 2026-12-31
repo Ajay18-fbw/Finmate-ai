@@ -219,6 +219,8 @@ Finmate-ai/
 ├── rate_limit.py        # Usage limits: AI calls, password tries, sign-ups, all requests
 ├── postgres.py          # Postgres connections, reused between requests
 ├── stock_data.py        # Market data + technical indicators (yfinance)
+├── day_levels.py        # The day's high, low, VWAP; 52-week range; gaps in Yahoo's prices
+├── company_details.py   # P/E, EPS, margins, from the accounts when Yahoo refuses its own
 ├── ai_report.py         # AI stock report prompts (Groq)
 ├── symbols.py           # Name → ticker lookup ("reliance" → RELIANCE.NS)
 ├── verdict.py           # Reads the BUY/HOLD/SELL line from AI reports

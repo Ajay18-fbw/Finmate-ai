@@ -8,11 +8,12 @@ from typing import Annotated, Any, Literal, Optional
 from datetime import date, timedelta
 import uuid
 from stock_data import get_stock_data
-from ai_report import generate_report
+from ai_report import build_compare_prompt, generate_report
 from tax_calculator import calculate_tax
 from sip_calculator import calculate_sip, calculate_goal_sip, get_sip_suggestions
 from market_utils import get_market_status
 import market_summary
+import company_details
 import conversations
 import learn
 import events_calendar
@@ -749,40 +750,13 @@ def sip_calculator(req: SipRequest):
     except Exception:
         raise server_error("SIP calculation failed.")
     
+# Public read-only market data: the price strip at the top of every page.
 @app.get("/ticker")
 def get_ticker():
     try:
-        symbols = {
-            "NIFTY 50"  : "^NSEI",
-            "SENSEX"    : "^BSESN",
-            "RELIANCE"  : "RELIANCE.NS",
-            "TCS"       : "TCS.NS",
-            "INFOSYS"   : "INFY.NS",
-            "HDFC BANK" : "HDFCBANK.NS",
-            "WIPRO"     : "WIPRO.NS",
-        }
-        result = []
-        for name, sym in symbols.items():
-            entry = {"name": name, "val": 0.0, "price": 0}
-            try:
-                fast = yf.Ticker(sym).fast_info
-                curr = float(fast.last_price)
-                prev = float(fast.previous_close) if fast.previous_close else curr
-                change = round(((curr - prev) / prev) * 100, 2) if prev else 0.0
-                entry = {"name": name, "val": change, "price": round(curr, 2)}
-            except Exception:
-                # fallback — pull last available daily candles (handles weekends/holidays)
-                try:
-                    hist = yf.Ticker(sym).history(period="5d")
-                    if len(hist) >= 1:
-                        curr = float(hist["Close"].iloc[-1])
-                        prev = float(hist["Close"].iloc[-2]) if len(hist) >= 2 else curr
-                        change = round(((curr - prev) / prev) * 100, 2) if prev else 0.0
-                        entry = {"name": name, "val": change, "price": round(curr, 2)}
-                except Exception:
-                    pass
-            result.append(entry)
-        return {"success": True, "data": result}
+        return {"success": True, "data": market_summary.get_ticker()}
+    except market_summary.MarketDataUnavailable:
+        raise HTTPException(status_code=503, detail="Market prices aren't available right now. Please try again in a few minutes.")
     except Exception:
         raise server_error("Market ticker is unavailable.")
 
@@ -876,22 +850,12 @@ def compare_stocks(sym1: str, sym2: str):
                 raise HTTPException(status_code=404, detail=f"{raw} not found")
             results[raw] = {"symbol": symbol, "company": company, "data": clean_data(data)}
         d1, d2 = results[sym1]["data"], results[sym2]["data"]
-        prompt = (
-            "You are a senior stock broker. Compare these two assets in ENGLISH ONLY.\n\n"
-            f"Asset 1: {d1.get('name')} ({sym1}) | Price={d1.get('current_price')} | "
-            f"RSI={d1.get('rsi')} | MACD={d1.get('macd_signal')} | Trend={d1.get('trend')} | "
-            f"P/E={d1.get('pe_ratio')} | 1Y Return={d1.get('price_change_1y')}%\n"
-            f"Asset 2: {d2.get('name')} ({sym2}) | Price={d2.get('current_price')} | "
-            f"RSI={d2.get('rsi')} | MACD={d2.get('macd_signal')} | Trend={d2.get('trend')} | "
-            f"P/E={d2.get('pe_ratio')} | 1Y Return={d2.get('price_change_1y')}%\n\n"
-            "Write comparison in ENGLISH ONLY (max 100 words). "
-            "Last line must be exactly: WINNER: [company name]"
-        )
+        prompt = build_compare_prompt(d1, d2)
         if client is None:
             return {"success": True, "sym1": results[sym1], "sym2": results[sym2],
                     "verdict": AI_OFF_MESSAGE, "winner": None}
         try:
-            verdict = complete([{"role": "user", "content": prompt}], max_tokens=400, temperature=0.6)
+            verdict = complete([{"role": "user", "content": prompt}], max_tokens=700, temperature=0.3)
         except AIUnavailable as e:
             return {"success": True, "sym1": results[sym1], "sym2": results[sym2], "verdict": str(e), "winner": None}
         winner  = None
@@ -1001,8 +965,8 @@ def _screen_all():
         if _screen_asset_type(symbol) != "stock":
             return symbol, None
         try:
-            pe = yf.Ticker(symbol).info.get("trailingPE")
-            return symbol, round(float(pe), 2) if pe else None
+            price = float(data[symbol]["Close"].dropna().iloc[-1])
+            return symbol, company_details.get_pe(yf.Ticker(symbol), symbol, price, _screen_currency(symbol))
         except Exception:
             return symbol, None
 
@@ -1032,13 +996,15 @@ def screener(
     macd_signal:str="any", trend:str="any", asset_type:str="all",
 ):
     results = _screen_all()
+    pe_limited = min_pe > 0 or max_pe < 200      # the page's P/E slider ends at 200, meaning no limit
 
     filtered = []
     for r in results:
         if asset_type != "all" and r["asset_type"] != asset_type: continue
         if not (min_rsi <= r["rsi"] <= max_rsi): continue
-        if r["pe"] is not None:
-            if not (min_pe <= r["pe"] <= max_pe): continue
+        if r["pe"] is None:
+            if pe_limited: continue              # no P/E (a loss, or no data): can't be shown as matching
+        elif not (min_pe <= r["pe"] <= max_pe): continue
         if not (min_1y <= r["change_1y"] <= max_1y): continue
         if not (min_1d <= r["change_1d"] <= max_1d): continue
         if macd_signal != "any":

@@ -5,6 +5,9 @@ All prices come from one batched Yahoo Finance download (about 60 symbols, a few
 seconds). The result is cached for 5 minutes. After that the old copy is still
 served at once while a fresh one loads in the background, so Home rarely waits.
 The first copy loads at startup, and shows its numbers before the AI note is written.
+
+The price strip at the top of every page (get_ticker) works out its changes the same way,
+from daily closes, so both always agree. It has its own small download, kept for a minute.
 """
 import logging
 import math
@@ -48,10 +51,17 @@ NIFTY_50 = {
     "TRENT.NS": "Trent", "ULTRACEMCO.NS": "UltraTech Cement",
 }
 
+TICKER = {
+    "NIFTY 50": "^NSEI", "SENSEX": "^BSESN", "RELIANCE": "RELIANCE.NS", "TCS": "TCS.NS",
+    "INFOSYS": "INFY.NS", "HDFC BANK": "HDFCBANK.NS", "WIPRO": "WIPRO.NS",
+}
+
 ALL_SYMBOLS = list(dict.fromkeys([*INDICES, *SECTORS, *NIFTY_50]))
 TOP_N = 5
 CACHE_SECONDS = 5 * 60        # a copy is fresh for 5 minutes
 STALE_SECONDS = 6 * 60 * 60   # an older copy is shown while a new one loads, up to 6 hours
+TICKER_SECONDS = 55           # the page asks every minute
+TICKER_RETRY_SECONDS = 20     # after a failed download
 FETCH_TIMEOUT = 8             # seconds, per Yahoo request
 FETCH_WORKERS = 20            # requests at once. yfinance uses one per CPU core, which is slow on a small server
 AI_TIMEOUT = 10               # seconds, per Groq request
@@ -145,14 +155,16 @@ def _ai_prompt(s, is_open):
     b = s["breadth"]
     if b["total"]:
         lines.append(f"Nifty 50 stocks: {b['up']} up, {b['down']} down, out of {b['total']}.")
-    if s["sectors"]:
-        lines.append("Sector indices: " + "; ".join(f"{r['name']} {_pct(r['change_pct'])}" for r in s["sectors"]))
+    if len(s["sectors"]) > 1:     # sorted, best first. Left to itself, the AI sometimes picks the wrong one
+        best, worst = s["sectors"][0], s["sectors"][-1]
+        lines.append(f"Strongest sector: {best['name']} ({_pct(best['change_pct'])}). "
+                     f"Weakest sector: {worst['name']} ({_pct(worst['change_pct'])}).")
     for label, key in (("Top gainers", "gainers"), ("Top losers", "losers")):
         if s[key]:
             lines.append(f"{label}: " + "; ".join(f"{r['name']} {_pct(r['change_pct'])}" for r in s[key]))
     return ("Write a 2-3 sentence summary of the Indian stock market for a beginner investor, in plain English. "
-            "Use only the numbers below. Say how the Nifty 50 moved, name the strongest and weakest sectors, "
-            "and mention one or two notable stocks. State facts only: no predictions, no advice to buy or sell, "
+            "Use only the numbers below. Say how the Nifty 50 moved, name the strongest and weakest sectors "
+            "exactly as given, and mention one or two notable stocks. State facts only: no predictions, no advice to buy or sell, "
             "no emoji, no bullet points.\n\n" + "\n".join(lines))
 
 
@@ -242,6 +254,38 @@ def warm_up():
     """At startup: load the first copy in the background, so the first visitor doesn't wait for it."""
     if _cache["data"] is None:
         _refresh_in_background()
+
+
+_ticker = {"at": 0.0, "rows": [], "failed_at": 0.0}
+_ticker_lock = threading.Lock()
+
+
+def get_ticker():
+    """[{"name", "val" (change % since the previous close), "price"}] for the price strip.
+    A symbol Yahoo leaves out keeps its last price, or has price 0 if it never had one.
+    Raises MarketDataUnavailable when there is nothing to show."""
+    with _ticker_lock:            # visitors who ask together share one download
+        age = time.time() - _ticker["at"]
+        if _ticker["rows"] and age < TICKER_SECONDS:
+            return _ticker["rows"]
+        last = {r["name"]: r for r in _ticker["rows"]} if age < STALE_SECONDS else {}
+        closes = {}
+        if time.time() - _ticker["failed_at"] > TICKER_RETRY_SECONDS:   # else: don't make a queue of visitors wait
+            try:
+                closes = fetch_closes(list(TICKER.values()))
+            except Exception:
+                logger.warning("Price strip download failed", exc_info=True)
+            if not closes:
+                _ticker["failed_at"] = time.time()
+        moves = {name: _move(closes.get(symbol, [])) for name, symbol in TICKER.items()}
+        if not any(moves.values()):
+            if last:
+                return _ticker["rows"]
+            raise MarketDataUnavailable("no prices for the strip")
+        rows = [{"name": n, "val": m[2], "price": m[0]} if m else last.get(n, {"name": n, "val": 0.0, "price": 0})
+                for n, m in moves.items()]
+        _ticker.update(at=time.time(), rows=rows)
+        return rows
 
 
 def get_summary():

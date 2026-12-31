@@ -43,17 +43,18 @@ function PageSkeleton() {
 // Each page has its own URL, so refresh, the back button and shared links keep you on it.
 
 // /stocks/:symbol — when the URL's symbol changes (link, refresh, back button), open that
-// analysis unless it is already the one shown.
-function StockRoute({ analyzeStock, stockData, children }) {
+// analysis unless it is already the one shown. `ready` is false until the account's settings
+// have loaded: the report must use the saved report style.
+function StockRoute({ ready, analyzeStock, stockData, children }) {
   const { symbol } = useParams()
   const handled = useRef(null)
   useEffect(() => {
-    if (!symbol || handled.current === symbol) return
+    if (!ready || !symbol || handled.current === symbol) return
     handled.current = symbol
     const wanted = symbol.toUpperCase()
     const shown = [stockData?.symbol, stockData?.searched].map(v => (v || "").toUpperCase())
     if (!shown.includes(wanted)) analyzeStock(symbol)
-  }, [symbol, stockData, analyzeStock])
+  }, [ready, symbol, stockData, analyzeStock])
   return children
 }
 
@@ -101,6 +102,7 @@ export default function App() {
   // Account profile from the server: the one source for salary, expenses, goals,
   // risk profile, trading style and watchlist. null until loaded.
   const [profile, setProfile] = useState(null)
+  const [profileTried, setProfileTried] = useState(false)   // loaded, or failed to load
   const [showSetup, setShowSetup] = useState(false)
   const [profileKey, setProfileKey] = useState(0)   // remounts the Profile page after the wizard saves
   const riskProfile  = profile?.risk_profile ?? "moderate"
@@ -170,6 +172,7 @@ export default function App() {
       }
       Promise.all(uploads).then(() => clearLegacyPrefs(uid)).catch(() => {})   // on failure, try again next load
     }).catch(() => {})   // a 401 is handled by the interceptor; otherwise retry on next load
+      .finally(() => { if (!cancelled) setProfileTried(true) })
     return () => { cancelled = true }
   }, [uid])
 
@@ -349,8 +352,8 @@ export default function App() {
         <Route path="/chat/:conversationId?" element={<ChatPage chat={chat} input={input} setInput={setInput} chatInputRef={chatInputRef} lastStockData={stockData} extraContext={buildStockContext(stockData, stockReport)} riskProfile={riskProfile} />} />
         <Route path="/stocks" element={<StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />} />
         <Route path="/stocks/:symbol" element={
-          <StockRoute analyzeStock={analyzeStock} stockData={stockData}>
-            <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />
+          <StockRoute ready={profileTried} analyzeStock={analyzeStock} stockData={stockData}>
+            <StocksPage symbol={symbol} setSymbol={setSymbol} suggestions={suggestions} stockData={stockData} stockReport={stockReport} stockLoading={stockLoading || !profileTried} stockError={stockError} analyzeStock={analyzeStock} addToWatchlist={addToWatchlist} isWatched={isWatched} tradingStyle={tradingStyle} setTradingStyle={saveTradingStyle} />
           </StockRoute>} />
         <Route path="/tax" element={<TaxPage taxForm={taxForm} setTaxForm={setTaxForm} taxResult={taxResult} taxLoading={taxLoading} calculateTax={calculateTax} />} />
         <Route path="/sip" element={<SipPage sipMode={sipMode} setSipMode={setSipMode} sipForm={sipForm} setSipForm={setSipForm} sipResult={sipResult} sipLoading={sipLoading} calculateSip={calculateSip} />} />

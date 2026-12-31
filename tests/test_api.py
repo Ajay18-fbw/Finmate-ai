@@ -60,11 +60,11 @@ def make_test_schema():
     if not url:
         return ""
     import uuid
-    import psycopg2
+    import postgres
     schema = f"finmate_test_{uuid.uuid4().hex[:12]}"
 
     def run(statement):
-        conn = psycopg2.connect(url)
+        conn = postgres.open_connection(url)
         conn.autocommit = True
         conn.cursor().execute(statement)
         conn.close()
@@ -228,11 +228,73 @@ class MarketApiTest(ApiTestCase):
     def test_compare_query_form(self):
         reply = types.SimpleNamespace(choices=[types.SimpleNamespace(
             message=types.SimpleNamespace(content="TCS looks stronger.\nWINNER: Tata Consultancy Services"))])
-        with mock.patch.object(main.client.chat.completions, "create", return_value=reply):
+        with mock.patch.object(main.client.chat.completions, "create", return_value=reply) as create:
             r = self.client.get("/compare", params={"sym1": "USD/INR", "sym2": "tcs"})
+        sent = create.call_args.kwargs["messages"][-1]["content"]
+        self.assertIn("RULES ABOUT FIGURES", sent)
+        self.assertNotRegex(sent, r"\bNone\b|\bnan\b")          # the fake P/E is NaN
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["winner"], "Tata Consultancy Services")
         self.assertEqual(r.json()["sym1"]["symbol"], "INR=X")
+
+
+class TickerApiTest(ApiTestCase):
+    """GET /ticker: the price strip. Public, and always in step with Home."""
+    def setUp(self):
+        super().setUp()
+        self.ms = main.market_summary
+        self.reset(); self.addCleanup(self.reset)
+        closes = {**fake_closes(), "WIPRO.NS": series(187.06, 182.13)}
+        p = mock.patch.object(self.ms, "fetch_closes", return_value=closes)
+        self.fetch = p.start(); self.addCleanup(p.stop)
+
+    def reset(self):
+        self.ms._ticker.update(at=0.0, rows=[], failed_at=0.0)
+
+    def rows(self):
+        r = self.client.get("/ticker")
+        self.assertEqual(r.status_code, 200, r.text)
+        return {x["name"]: (x["price"], x["val"]) for x in r.json()["data"]}
+
+    def test_changes_count_from_the_previous_close_as_on_home(self):
+        rows = self.rows()
+        home = {i["name"]: (i["price"], i["change_pct"]) for i in self.ms.build_summary(self.fetch.return_value)["indices"]}
+        self.assertEqual((rows["NIFTY 50"], rows["SENSEX"]), (home["Nifty 50"], home["Sensex"]))
+        self.assertEqual((rows["TCS"], rows["WIPRO"]), ((106.0, 6.0), (182.13, -2.64)))
+        self.assertEqual(rows["RELIANCE"], (0, 0.0))           # Yahoo left it out
+        self.assertEqual(len(rows), 7)
+
+    def test_one_download_a_minute_and_the_last_prices_when_yahoo_fails(self):
+        first = self.rows()
+        self.assertEqual((self.rows(), self.fetch.call_count), (first, 1))
+        self.ms._ticker["at"] -= 60
+        self.fetch.side_effect = OSError("yahoo down")
+        self.assertEqual((self.rows(), self.fetch.call_count), (first, 2))
+        self.assertEqual((self.rows(), self.fetch.call_count), (first, 2))   # not asked again straight away
+        self.ms._ticker["failed_at"] -= 60
+        self.fetch.side_effect = None
+        self.fetch.return_value = {"TCS.NS": series(100, 90)}
+        self.assertEqual(self.rows(), {**first, "TCS": (90.0, -10.0)})       # the others keep their last price
+
+    def test_a_plain_message_when_there_is_nothing_to_show(self):
+        self.fetch.side_effect = OSError("secret detail")
+        r = self.client.get("/ticker")
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("aren't available right now", r.json()["detail"])
+
+
+class ScreenerFilterTest(ApiTestCase):
+    def names(self, **params):
+        rows = [{"symbol": s, "name": s, "price": 1, "currency": "INR", "rsi": 50, "pe": pe, "change_1d": 0, "change_1y": 20,
+                 "macd": "Bullish", "trend": "Uptrend", "asset_type": "stock"} for s, pe in (("CHEAP", 11.2), ("DEAR", 60.0), ("LOSS", None))]
+        with mock.patch.object(main, "_screen_all", return_value=rows):
+            return [r["symbol"] for r in self.client.get("/screener", params=params).json()["results"]]
+
+    def test_a_pe_limit_leaves_out_shares_without_a_pe(self):
+        self.assertEqual(self.names(), ["CHEAP", "DEAR", "LOSS"])
+        self.assertEqual(self.names(min_pe=1, max_pe=20), ["CHEAP"])
+        self.assertEqual(self.names(max_pe=20), ["CHEAP"])
+        self.assertEqual(self.names(max_pe=200), ["CHEAP", "DEAR", "LOSS"])   # the slider's end: no limit
 
 
 def ai_reply(text):
@@ -844,6 +906,55 @@ class CalendarParsingTest(unittest.TestCase):
     def setUp(self):
         self.ec = main.events_calendar
 
+    def test_results_date_from_yahoos_calendar_page(self):
+        def page(*dates):
+            return "<p>May 1, 2027 at 5 AM EST</p><table>" + "".join(f"<td>  {d} </td>" for d in dates) + "</table><p>June 1, 2027 at 5 AM EDT</p>"
+        read, today = self.ec.read_results_page, date(2026, 12, 27)
+        rows = page("January 28, 2027 at 5 AM EST", "November 2, 2026 at 7 AM EST", "July 31, 2026 at 7 AM EDT")
+        self.assertEqual(read(rows, "ITC.NS", today), ["2027-01-28"])
+        self.assertEqual(read(page("April 12, 2027 at 7:30 PM EDT"), "TCS.NS", today), ["2027-04-13"])   # already the 13th in India
+        self.assertEqual(read(page("April 12, 2027 at 7:30 PM EDT"), "AAPL", today), ["2027-04-12"])
+        self.assertEqual(read(page("November 2, 2026 at 7 AM EST"), "ITC.NS", today), [])
+        self.assertEqual(read(page("Smarch 2, 2027 at 7 AM EST"), "ITC.NS", today), [])
+        with self.assertRaises(self.ec.NoData):
+            read("<p>Something went wrong</p>", "ITC.NS", today)
+
+    def test_the_page_is_used_only_when_yahoo_refuses_its_calendar(self):
+        ec, hist = self.ec, mock.Mock(empty=False, columns=[])
+        for r in (ec.calendar_refusals, ec.page_refusals):
+            r.reset(); self.addCleanup(r.reset)
+
+        def fetch(calendar, page):
+            ticker = mock.Mock(calendar=calendar); ticker.history.return_value = hist
+            with mock.patch.object(sys.modules["yfinance"], "Ticker", return_value=ticker, create=True), \
+                 mock.patch.object(ec, "fetch_results_page", side_effect=page) as asked, \
+                 mock.patch.object(ec, "today_ist", return_value=date(2026, 12, 27)):
+                raw = ec.fetch_symbol("ITC.NS")
+            return raw["calendar"]["earnings"], raw["results_known"], asked.call_count
+        table = "<table>January 28, 2027 at 5 AM EST</table>"
+        self.assertEqual(fetch({"Earnings Date": [date(2027, 1, 29)]}, [table]), (["2027-01-29"], True, 0))
+        self.assertEqual(fetch({}, [table]), (["2027-01-28"], True, 1))
+        self.assertEqual(fetch({}, ["<table></table>"]), ([], True, 1))           # none announced yet
+        self.assertEqual(fetch({}, OSError("blocked")), ([], False, 1))
+        self.assertTrue(ec.calendar_refusals.paused())                            # three refusals in a row
+        for _ in range(4):                                                        # a slow page is not a refusal: keep asking
+            self.assertEqual(fetch({}, OSError("timed out")), ([], False, 1))
+        self.assertFalse(ec.page_refusals.paused())
+        no = OSError("403"); no.response = mock.Mock(status_code=403)
+        self.assertEqual([fetch({}, no)[2] for _ in range(4)], [1, 1, 1, 0])
+        ec.page_refusals.reset()
+        self.assertEqual(fetch({"Earnings Date": [date(2027, 1, 29)]}, [table]), (["2027-01-28"], True, 1))
+
+    def test_the_slow_page_is_skipped_when_there_are_no_prices(self):
+        ec = self.ec
+        for r in (ec.calendar_refusals, ec.page_refusals):
+            r.reset(); self.addCleanup(r.reset)
+        ticker = mock.Mock(calendar={}); ticker.history.return_value = mock.Mock(empty=True)
+        with mock.patch.object(sys.modules["yfinance"], "Ticker", return_value=ticker, create=True), \
+             mock.patch.object(ec, "fetch_results_page") as page, self.assertRaises(ec.NoData):
+            ec.fetch_symbol("ITC.NS")
+        page.assert_not_called()
+
     def test_words_and_amounts(self):
         ec = self.ec
         self.assertEqual([ec.ratio_text(x) for x in (2.0, 1.5, 0.5, 0.2, 10.0)], ["2-for-1", "3-for-2", "1-for-2", "1-for-5", "10-for-1"])
@@ -943,6 +1054,22 @@ class CalendarApiTest(ApiTestCase):
     def brief(events):
         return [(e["date"], e["type"], e["symbol"] or e["name"]) for e in events]
 
+    def test_says_when_results_dates_are_missing_and_tries_again_later(self):
+        self.assertEqual(self.get()["sources"]["stocks"]["results_missing"], 0)
+        self.reset()
+        self.fetch.side_effect = lambda s: dict(CAL_RAW.get(s, NO_EVENTS), results_known=s not in ("TCS.NS", "TECHM.NS"))
+        src = self.get()["sources"]["stocks"]
+        self.assertEqual((src["status"], src["results_missing"]), ("ok", 2))
+        asked = self.fetch.call_count
+        self.get()
+        self.assertEqual(self.fetch.call_count, asked)
+        for entry in self.ec._cache.values():
+            if entry["failed_at"]:
+                entry["failed_at"] -= self.ec.RETRY_SECONDS + 1
+        self.fetch.side_effect = lambda s: CAL_RAW.get(s, NO_EVENTS)
+        self.assertEqual(self.get()["sources"]["stocks"]["results_missing"], 0)
+        self.assertEqual(self.fetch.call_count, asked + 2)                        # only the two that were missing
+
     def test_watchlist_nifty_and_ipo_events_in_date_order(self):
         j = self.get()
         self.assertEqual(self.brief(j["events"]), [
@@ -971,7 +1098,7 @@ class CalendarApiTest(ApiTestCase):
         self.assertEqual((alpha["title"], alpha["symbol"], alpha["watchlist"]), ("Lists on NSE and BSE", None, False))
         self.assertEqual((alpha["details"]["min_investment"], alpha["details"]["stage"], alpha["details"]["close"]), (14910, "listing", "2026-12-24"))
         self.assertEqual(ev["ipo:alpha-pumps:close"]["title"], "IPO closes (last day to apply)")
-        self.assertEqual(j["sources"], {"stocks": {"status": "ok", "loaded": 51, "pending": 0, "failed": 0},
+        self.assertEqual(j["sources"], {"stocks": {"status": "ok", "loaded": 51, "pending": 0, "failed": 0, "results_missing": 0},
                                         "ipos": {"status": "ok", "updated": "2026-12-19", "count": 2}})   # 2 broken entries skipped
         self.assertEqual((j["from"], j["to"]), ("2026-12-01", "2027-01-31"))
 
@@ -1015,7 +1142,7 @@ class CalendarApiTest(ApiTestCase):
         self.fetch.side_effect = OSError("Yahoo is down")
         j = self.get()
         self.assertEqual({e["type"] for e in j["events"]}, {"ipo"})
-        self.assertEqual(j["sources"]["stocks"], {"status": "unavailable", "loaded": 0, "pending": 0, "failed": 51})
+        self.assertEqual(j["sources"]["stocks"], {"status": "unavailable", "loaded": 0, "pending": 0, "failed": 51, "results_missing": 0})
         self.get()
         self.assertEqual(self.fetch.call_count, 51)                                 # not again straight away
         for entry in self.ec._cache.values():
@@ -1042,7 +1169,7 @@ class CalendarApiTest(ApiTestCase):
         self.fetch.side_effect = slow
         with mock.patch.object(self.ec, "WAIT_SECONDS", 0.3):
             j = self.get()
-        self.assertEqual(j["sources"]["stocks"], {"status": "loading", "loaded": 50, "pending": 1, "failed": 0})
+        self.assertEqual(j["sources"]["stocks"], {"status": "loading", "loaded": 50, "pending": 1, "failed": 0, "results_missing": 0})
         self.assertNotIn("RELIANCE.NS", {e["symbol"] for e in j["events"]})
         release.set()
         self.ec._inflight["RELIANCE.NS"].result(5)
@@ -1712,7 +1839,8 @@ class MarketSummaryTest(ApiTestCase):
         kwargs = self.create.call_args.kwargs
         prompt = kwargs["messages"][-1]["content"]
         self.assertIn("Nifty 50 25,728.55 (+0.27%)", prompt)
-        self.assertIn("Pharma +1.48%", prompt)
+        self.assertIn("Strongest sector: Pharma (+1.48%). Weakest sector: Auto (-0.14%).", prompt)   # worked out here, not by the AI
+        self.assertNotIn("+1.35%", prompt)                     # no list of sectors to pick a wrong one from
         self.assertIn("no predictions", prompt)
         self.assertEqual(kwargs["timeout"], self.ms.AI_TIMEOUT)
 
